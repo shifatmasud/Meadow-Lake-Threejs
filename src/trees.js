@@ -308,6 +308,8 @@ function pushOrganicSplineLimb(positions, normals, uvs, localYs, indices, ctrlPt
 // =========================================================================
 export function createMeadowTrees(sunDir) {
   const group = new THREE.Group();
+  group.matrixAutoUpdate = false;
+  group.updateMatrix();
   const rng = createRng(52891);
 
   const windUniforms = {

@@ -226,8 +226,10 @@ function initMeadowLakeScene() {
 
   const rtW = Math.max(1, Math.round(width * curDpr)), rtH = Math.max(1, Math.round(height * curDpr));
   const postRT = new THREE.WebGLRenderTarget(rtW, rtH, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: THREE.HalfFloatType });
-  postRT.depthTexture = new THREE.DepthTexture(rtW, rtH);
-  postRT.depthTexture.type = THREE.UnsignedIntType;
+  if (!isMobileDev) {
+    postRT.depthTexture = new THREE.DepthTexture(rtW, rtH);
+    postRT.depthTexture.type = THREE.UnsignedIntType;
+  }
   const postScene = new THREE.Scene();
   const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
@@ -237,7 +239,7 @@ function initMeadowLakeScene() {
     depthWrite: false,
     uniforms: {
       tDiffuse:     { value: postRT.texture },
-      tDepth:       { value: postRT.depthTexture },
+      tDepth:       { value: isMobileDev ? null : postRT.depthTexture },
       uTexelSize:   { value: new THREE.Vector2(1.0 / rtW, 1.0 / rtH) },
       uBloomWeight: { value: 0.16 },
       uExposure:    { value: 1.58 },
