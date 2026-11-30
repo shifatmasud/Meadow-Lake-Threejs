@@ -287,8 +287,8 @@ function createDenseGrassTuftTexture() {
 // 4. REAL-DATA GRASS & FLORA SHADER (SELF-SHADOW AO + HONEY-AMBER SSS + CLOUD SHADOWS)
 // =========================================================================
 function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUniforms, cacheTag, opts = {}) {
-  const { hScale = 0.34, hazeStart = 56.0, hazeEnd = 165.0, hazeMax = 0.66, petalShading = false, fadeFarDist = false, meadowMacroField = false, taperFarHill = false, topDownSplay = false } = opts;
-  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v23-${cacheTag}`;
+  const { hScale = 0.34, hazeStart = 56.0, hazeEnd = 165.0, hazeMax = 0.66, petalShading = false, fadeFarDist = false, meadowMacroField = false, taperFarHill = false, topDownSplay = false, isMobile = false } = opts;
+  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v24-${cacheTag}-${isMobile ? 'm' : 'd'}`;
   const hazeColor = new THREE.Color('#b8d8f0');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -425,16 +425,16 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
           float wrapL2 = max(dot(fN2, uSunDir) * 0.65 + 0.35, 0.0);
           float backL2 = pow(clamp(dot(fV2, -uSunDir), 0.0, 1.0), ${petalShading ? '2.0' : '2.4'}) * smoothstep(0.05, 0.88, wrapL2);
           float tipTrans2 = smoothstep(${petalShading ? '0.16, 0.95' : '0.26, 0.98'}, vFolH);
-          vec3 fH2 = normalize(uSunDir + fV2);
-          float specSheen2 = min(pow(max(dot(fN2, fH2), 0.0), 16.0) * tipTrans2 * ${petalShading ? '0.24' : '0.13'}, ${petalShading ? '0.24' : '0.13'});
           float tipSheen2 = tipTrans2 * ${petalShading ? 'wrapL2 * 0.38' : 'wrapL2 * 0.24'};
-          float grazing2 = min(pow(1.0 - max(dot(fN2, fV2), 0.0), 3.0) * max(dot(fV2, -uSunDir), 0.0), 0.40);
+          ${isMobile && !petalShading ? '' : `vec3 fH2 = normalize(uSunDir + fV2);
+          float specSheen2 = min(pow(max(dot(fN2, fH2), 0.0), 16.0) * tipTrans2 * ${petalShading ? '0.24' : '0.13'}, ${petalShading ? '0.24' : '0.13'});
+          float grazing2 = min(pow(1.0 - max(dot(fN2, fV2), 0.0), 3.0) * max(dot(fV2, -uSunDir), 0.0), 0.40);`}
 
           // Restore vibrant warm afternoon sunlight (#fff0d4) on sunlit grass & translucent backlit petals
           reflectedLight.directDiffuse += uSssCol * diffuseColor.rgb * (min(backL2 * ${petalShading ? '0.72, 0.52' : '0.48, 0.34'}) * tipTrans2 + tipSheen2 + ${petalShading ? '0.06' : '0.12'}) * uSssAmt * cSh2 * sunLitMask;
           ${petalShading ? 'reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.941, 0.831) * (0.07 + 0.11 * wrapL2) * cSh2 * sunLitMask;' : 'float farTuftZ = smoothstep(50.0, 68.0, -vFolWorldPos.z); float mgSunLift = smoothstep(4.0, 22.0, -vFolWorldPos.z) * 0.12; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.945, 0.825) * (0.18 + mgSunLift + farTuftZ * 0.08 + tipTrans2 * mix(0.22, 0.10, farTuftZ)) * cSh2 * sunLitMask;'}
-          reflectedLight.directSpecular += vec3(1.0, 0.94, 0.78) * specSheen2 * uSssAmt * cSh2 * sunLitMask;
-          ${petalShading ? '' : 'reflectedLight.directDiffuse += vec3(1.0, 0.91, 0.64) * grazing2 * tipTrans2 * 0.16 * uSssAmt * cSh2 * sunLitMask;'}
+          ${isMobile && !petalShading ? '' : `reflectedLight.directSpecular += vec3(1.0, 0.94, 0.78) * specSheen2 * uSssAmt * cSh2 * sunLitMask;
+          ${petalShading ? '' : 'reflectedLight.directDiffuse += vec3(1.0, 0.91, 0.64) * grazing2 * tipTrans2 * 0.16 * uSssAmt * cSh2 * sunLitMask;'}`}
 
           // Airy sky-lit cast tree shadow floor: mix(0.32, 1.0, rawShadow) with cool #8ab4e8 sky fill + warm #4a5a2c grass bounce
           ${petalShading
@@ -843,7 +843,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     const camDist = Math.hypot(x + 8.4, z - 13.2);
     const nearLush = 0.85 + 0.35 * (1.0 - smoothstep(2.0, 16.0, camDist));
     grassSpots.push({ x, y: y - 0.06, z, s: (0.82 + rng() * 0.42) * nearLush });
-    if (grassSpots.length >= (isMobileDev ? 850 : 1250)) break;
+    if (grassSpots.length >= (isMobileDev ? 350 : 1250)) break;
   }
 
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassSpots.length);
@@ -878,7 +878,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
   // --- B. TIER-2 ULTRA-DENSE 8-TRI BOTANICAL GRASS TUFT CARDS (13,000 x 8 = 104,000 tris desktop / 9,200 x 8 = 73,600 tris mobile, 1 draw call!) ---
   const tuftTex = createDenseGrassTuftTexture();
-  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.16 : 1.0);
+  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.02 : 1.0);
   const tuftMat = new THREE.MeshStandardMaterial({
     map: tuftTex,
     alphaTest: 0.36,
@@ -894,6 +894,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     meadowMacroField: true,
     taperFarHill: true,
     topDownSplay: true,
+    isMobile: isMobileDev,
   });
 
   function getTerrainSlope(x, z) {
@@ -912,7 +913,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     return true;
   }
 
-  const TARGET_TUFTS = isMobileDev ? 5900 : 8500;
+  const TARGET_TUFTS = isMobileDev ? 3800 : 8500;
   const hillGrassSpots = [];
 
   // Pass 1: Isotropic 2D R2 quasirandom (plastic-constant) low-discrepancy scatter carpeting
