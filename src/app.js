@@ -62,7 +62,7 @@ function createMeadowAudioEngine() {
 
       const windSrc = ctx.createBufferSource();
       windSrc.buffer = pinkBuf; windSrc.loop = true;
-      windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
+      const windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
       windGain = ctx.createGain(); windGain.gain.value = 0.22;
       windSrc.connect(windFilter); windFilter.connect(windGain); windGain.connect(masterGain);
       windSrc.start();
@@ -387,18 +387,19 @@ function initMeadowLakeScene() {
   let orbitLocked = true;
   let soundOn = false;
   let panelOpen = false;
-  let camAnimId = 0;
+  let cameraGoal = null;
 
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2(0, 0);
   const waterPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -WATER_LEVEL);
   const waterHit = new THREE.Vector3();
   let lastWakeMs = 0, lastHitX = 999, lastHitZ = 999, lastPtrX = 0, lastPtrY = 0;
-  let scrubWindBoost = 0, targetParallaxX = 0, targetParallaxY = 0, curParallaxX = 0, curParallaxY = 0, appliedParallaxX = 0, appliedParallaxY = 0;
+  let scrubWindBoost = 0;
   let isDraggingOrbit = false, waterElapsed = 0, downX = 0, downY = 0;
 
+  let cachedRect = renderer.domElement.getBoundingClientRect();
   function intersectWater(clientX, clientY) {
-    const rect = renderer.domElement.getBoundingClientRect();
+    const rect = cachedRect;
     if (!rect.width || !rect.height) return null;
     const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ny = -((clientY - rect.top) / rect.height) * 2 + 1;
@@ -428,7 +429,6 @@ function initMeadowLakeScene() {
     const speed = Math.min(1.0, Math.hypot(dx, dy) * (isTouch ? 16.0 : 12.0));
     lastPtrX = hit.nx; lastPtrY = hit.ny;
     scrubWindBoost = Math.min(0.24, scrubWindBoost + speed * 0.10);
-    if (!isDraggingOrbit && !isMobileDev) { targetParallaxX = hit.nx * 0.12; targetParallaxY = hit.ny * 0.05; }
     audioEngine.updateScrub(speed);
 
     if (hit.x !== null) {
@@ -451,15 +451,17 @@ function initMeadowLakeScene() {
   const debugApi = {
     getTerrainHeight,
     triggerRippleNdc: (nx, ny) => {
-      const rect = renderer.domElement.getBoundingClientRect();
+      cachedRect = renderer.domElement.getBoundingClientRect();
+      const rect = cachedRect;
       triggerClickRipple(rect.left + (nx * 0.5 + 0.5) * rect.width, rect.top + (-ny * 0.5 + 0.5) * rect.height);
     },
     scrubWakeNdc: (nx, ny) => {
-      const rect = renderer.domElement.getBoundingClientRect();
+      cachedRect = renderer.domElement.getBoundingClientRect();
+      const rect = cachedRect;
       handleWakeTrail(rect.left + (nx * 0.5 + 0.5) * rect.width, rect.top + (-ny * 0.5 + 0.5) * rect.height, true);
     },
     setCamera: (px, py, pz, tx, ty, tz) => {
-      targetParallaxX = 0; targetParallaxY = 0; curParallaxX = 0; curParallaxY = 0; appliedParallaxX = 0; appliedParallaxY = 0;
+      cameraGoal = null;
       camera.position.set(px, py, pz);
       controls.target.set(tx, ty, tz);
       camera.lookAt(tx, ty, tz);
@@ -481,6 +483,8 @@ function initMeadowLakeScene() {
 
   const domEl = renderer.domElement;
   domEl.addEventListener('pointerdown', (e) => {
+    cachedRect = renderer.domElement.getBoundingClientRect();
+    cameraGoal = null;
     isDraggingOrbit = true; downX = e.clientX; downY = e.clientY;
     const hit = intersectWater(e.clientX, e.clientY);
     if (hit && hit.x !== null) { lastHitX = hit.x; lastHitZ = hit.z; lastPtrX = hit.nx; lastPtrY = hit.ny; }
@@ -491,7 +495,13 @@ function initMeadowLakeScene() {
     lastHitX = 999; lastHitZ = 999;
   }, { passive: true });
   window.addEventListener('pointercancel', () => { isDraggingOrbit = false; lastHitX = 999; lastHitZ = 999; }, { passive: true });
-  domEl.addEventListener('pointermove', (e) => { handleWakeTrail(e.clientX, e.clientY, e.pointerType === 'touch'); }, { passive: true });
+  let lastMoveMs = 0;
+  domEl.addEventListener('pointermove', (e) => {
+    const t = performance.now();
+    if (t - lastMoveMs < 16) return;
+    lastMoveMs = t;
+    handleWakeTrail(e.clientX, e.clientY, e.pointerType === 'touch');
+  }, { passive: true });
 
   const hudPill = document.createElement('button');
   hudPill.className = 'hud-pill';
@@ -586,22 +596,16 @@ function initMeadowLakeScene() {
       const preset = CAMERA_PRESETS[key];
       if (!preset) return;
       panel.querySelectorAll('.preset-btn').forEach((b) => b.classList.toggle('active', b === btn));
-      cancelAnimationFrame(camAnimId);
       const activeFraming = key === 'vista'
         ? getVistaFraming(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight)
         : preset;
-      const startPos = camera.position.clone(), endPos = new THREE.Vector3(...activeFraming.pos);
-      const startTgt = controls.target.clone(), endTgt = new THREE.Vector3(...activeFraming.target);
-      let t = 0;
-      const stepCam = () => {
-        t = Math.min(1, t + 0.05);
-        const ease = 1 - Math.pow(1 - t, 3);
-        camera.position.lerpVectors(startPos, endPos, ease);
-        controls.target.lerpVectors(startTgt, endTgt, ease);
-        controls.update();
-        if (t < 1) camAnimId = requestAnimationFrame(stepCam);
+      cameraGoal = {
+        startPos: camera.position.clone(),
+        endPos: new THREE.Vector3(...activeFraming.pos),
+        startTgt: controls.target.clone(),
+        endTgt: new THREE.Vector3(...activeFraming.target),
+        t: 0,
       };
-      camAnimId = requestAnimationFrame(stepCam);
     });
   });
 
@@ -645,70 +649,53 @@ function initMeadowLakeScene() {
     renderer.render(postScene, postCam);
   }
 
-  let lastTime = performance.now(), smoothDt = 0.016, dprCooldown = 0, dprScale = 1.0;
+  let rafId = 0, lastTime = performance.now(), tabHidden = false;
+  const onVisibility = () => {
+    tabHidden = document.hidden;
+    if (tabHidden) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    } else if (!rafId) {
+      lastTime = performance.now();
+      rafId = requestAnimationFrame(animate);
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+
   const animate = (now) => {
-    requestAnimationFrame(animate);
-    const dt = Math.min((now - lastTime) * 0.001, 0.05);
+    if (tabHidden) { rafId = 0; return; }
+    rafId = requestAnimationFrame(animate);
+    const dt = Math.min(Math.max((now - lastTime) * 0.001, 0.0), 0.05);
     lastTime = now;
     waterElapsed += dt;
     scrubWindBoost = Math.max(0, scrubWindBoost - dt * 0.18);
     trees.windUniforms.uWindAmp.value = Math.min(0.42, windAmp + scrubWindBoost);
-    curParallaxX += (targetParallaxX - curParallaxX) * Math.min(1, dt * 4.0);
-    curParallaxY += (targetParallaxY - curParallaxY) * Math.min(1, dt * 4.0);
-    if (Math.abs(targetParallaxX - curParallaxX) < 0.0005) curParallaxX = targetParallaxX;
-    if (Math.abs(targetParallaxY - curParallaxY) < 0.0005) curParallaxY = targetParallaxY;
+    if (cameraGoal) {
+      cameraGoal.t = Math.min(1, cameraGoal.t + dt * 2.4);
+      const ease = 1 - Math.pow(1 - cameraGoal.t, 3);
+      camera.position.lerpVectors(cameraGoal.startPos, cameraGoal.endPos, ease);
+      controls.target.lerpVectors(cameraGoal.startTgt, cameraGoal.endTgt, ease);
+      camera.lookAt(controls.target);
+      if (cameraGoal.t >= 1) cameraGoal = null;
+    }
     sky.update(dt);
     const skyRefreshed = sky.renderBake ? sky.renderBake(renderer) : false;
-    trees.update(now * 0.001);
-    if (!orbitLocked) controls.update();
-    if (!isDraggingOrbit && !isMobileDev) {
-      const nextPX = Math.abs(curParallaxX) > 0.0005 ? curParallaxX * 0.14 : 0.0;
-      const nextPY = Math.abs(curParallaxY) > 0.0005 ? curParallaxY * 0.11 : 0.0;
-      const dPX = nextPX - appliedParallaxX;
-      const dPY = nextPY - appliedParallaxY;
-      if (Math.abs(dPX) > 1e-5 || Math.abs(dPY) > 1e-5) {
-        camera.position.x += dPX;
-        camera.position.y += dPY;
-        appliedParallaxX = nextPX;
-        appliedParallaxY = nextPY;
-      }
-    } else {
-      appliedParallaxX = 0;
-      appliedParallaxY = 0;
-    }
+    trees.update(waterElapsed);
+    if (!orbitLocked || cameraGoal) controls.update();
     water.mesh.update(renderer, scene, camera, dt, skyRefreshed);
     renderWithPostFX();
-
-    smoothDt = smoothDt * 0.92 + dt * 0.08;
-    dprCooldown = Math.max(0, dprCooldown - dt);
-    if (dprCooldown <= 0 && waterElapsed > 2.5) {
-      const cw = container.clientWidth || window.innerWidth, ch = container.clientHeight || window.innerHeight;
-      const baseDpr = getDpr(cw, ch);
-      let nextScale = dprScale;
-      if (smoothDt > 0.028 && dprScale > 0.70) nextScale = Math.max(0.70, dprScale - 0.10);
-      else if (smoothDt < 0.019 && dprScale < 1.0) nextScale = Math.min(1.0, dprScale + 0.08);
-      if (Math.abs(nextScale - dprScale) > 0.01) {
-        dprScale = nextScale;
-        curDpr = baseDpr * dprScale;
-        renderer.setPixelRatio(curDpr);
-        renderer.setSize(cw, ch, false);
-        if (postRT) {
-          const nW = Math.max(1, Math.round(cw * curDpr)), nH = Math.max(1, Math.round(ch * curDpr));
-          postRT.setSize(nW, nH);
-          postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
-        }
-        dprCooldown = 1.8;
-      }
-    }
   };
-  requestAnimationFrame(animate);
+  rafId = requestAnimationFrame(animate);
 
+  let lastResizeW = width, lastResizeH = height;
   window.addEventListener('resize', () => {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
+    if (w === lastResizeW && h === lastResizeH) return;
+    lastResizeW = w; lastResizeH = h;
     camera.fov = (w / Math.max(1, h)) < 0.75 ? 55 : 46;
     camera.aspect = w / h; camera.updateProjectionMatrix();
-    curDpr = getDpr(w, h) * dprScale;
+    curDpr = getDpr(w, h);
     renderer.setPixelRatio(curDpr);
     renderer.setSize(w, h);
     if (postRT) {
@@ -716,6 +703,7 @@ function initMeadowLakeScene() {
       postRT.setSize(nW, nH);
       postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
     }
+    cachedRect = renderer.domElement.getBoundingClientRect();
   });
 }
 

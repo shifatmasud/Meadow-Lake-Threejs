@@ -97,12 +97,41 @@ export const REAL_SCAN_URIS = {
 const _texLoader = new THREE.TextureLoader();
 _texLoader.setCrossOrigin('anonymous');
 
+const _IS_MOBILE_ASSET = typeof navigator !== 'undefined' && (
+  /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')
+  || (typeof window !== 'undefined' && Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520)
+);
+
 export function loadRealScanTex(url, isColor = true, repX = 1, repY = 1) {
-  const tex = _texLoader.load(url);
+  const tex = _texLoader.load(url, (loaded) => {
+    // Downscale 1K PBR scans to 512x512 on mobile (-75% texture RAM & VRAM, desktop 1K untouched)
+    const img = loaded.image;
+    if (_IS_MOBILE_ASSET && img && img.width > 512 && typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, 512, 512);
+        if (typeof createImageBitmap === 'function') {
+          createImageBitmap(c).then((bmp) => {
+            c.width = 0; c.height = 0;
+            loaded.image = bmp;
+            loaded.needsUpdate = true;
+          }).catch(() => {
+            loaded.image = c;
+            loaded.needsUpdate = true;
+          });
+        } else {
+          loaded.image = c;
+          loaded.needsUpdate = true;
+        }
+      }
+    }
+  });
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repX, repY);
-  tex.anisotropy = 4;
+  tex.anisotropy = _IS_MOBILE_ASSET ? 1 : 4;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   return tex;
 }
