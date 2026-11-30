@@ -15,14 +15,17 @@ import {
 // =========================================================================
 // 1. HIGH-DETAIL 256x256 BOTANICAL POPPY / BUTTERCUP BLOSSOM TEXTURE
 // =========================================================================
-function createBlossomTexture() {
-  const size = 256;
+function createBlossomTexture(isMobile = false) {
+  const size = isMobile ? 128 : 256;
+  const vSize = 256;
   const c = document.createElement('canvas');
   c.width = size; c.height = size;
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.scale(size / vSize, size / vSize);
 
-  const cx = size * 0.5, cy = size * 0.5;
+  const cx = vSize * 0.5, cy = vSize * 0.5;
   const petals = 5;
   for (let i = 0; i < petals; i++) {
     const ang = (i / petals) * Math.PI * 2.0;
@@ -78,7 +81,8 @@ function createBlossomTexture() {
 
   // Solid alpha corner swatch for slender green flower stems (UV < 0.08, 0.08)
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, size - 24, 24, 24);
+  ctx.fillRect(0, vSize - 24, 24, 24);
+  ctx.restore();
 
   // Sharpen alpha cutout edges so foreground petals read crisply without soft fringe
   const imgData = ctx.getImageData(0, 0, size, size);
@@ -155,24 +159,27 @@ function createLupineSpikeTexture() {
 // =========================================================================
 // 3. 512x512 HIGH-DENSITY MULTI-BLADE BOTANICAL GRASS TUFT TEXTURE (56+ BLADES)
 // =========================================================================
-function createDenseGrassTuftTexture() {
-  const size = 512;
+function createDenseGrassTuftTexture(isMobile = false) {
+  const size = isMobile ? 256 : 512;
+  const vSize = 512;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.scale(size / vSize, size / vSize);
 
   const rng = createRng(41893);
 
-  // Helper to paint a single tapering curved grass blade from root (y=size) upward
+  // Helper to paint a single tapering curved grass blade from root (y=vSize) upward
   function drawBlade(bx, h, lean, baseW, hueShift, alpha = 1.0) {
     const tipX = bx + lean;
-    const tipY = size - h;
+    const tipY = vSize - h;
     const ctrlX = bx + lean * 0.36;
-    const ctrlY = size - h * 0.58;
+    const ctrlY = vSize - h * 0.58;
 
-    const grad = ctx.createLinearGradient(bx, size, tipX, tipY);
+    const grad = ctx.createLinearGradient(bx, vSize, tipX, tipY);
     // Harmonized Lake District fescue gradient: deep emerald-moss root -> natural olive-emerald mid -> warm olive-gold tips (no harsh mustard!)
     const r0 = Math.round(44 + hueShift * 7);
     const g0 = Math.round(72 + hueShift * 6);
@@ -192,9 +199,9 @@ function createDenseGrassTuftTexture() {
 
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.moveTo(bx - baseW * 0.5, size + 4);
+    ctx.moveTo(bx - baseW * 0.5, vSize + 4);
     ctx.quadraticCurveTo(ctrlX - baseW * 0.24, ctrlY, tipX, tipY);
-    ctx.quadraticCurveTo(ctrlX + baseW * 0.24, ctrlY, bx + baseW * 0.5, size + 4);
+    ctx.quadraticCurveTo(ctrlX + baseW * 0.24, ctrlY, bx + baseW * 0.5, vSize + 4);
     ctx.closePath();
     ctx.fill();
   }
@@ -202,7 +209,7 @@ function createDenseGrassTuftTexture() {
   // Layer 1: 48 dense dark cool basal thatch & crisscrossing under-blades (fills lower 75% with zero gaps)
   for (let i = 0; i < 48; i++) {
     const u = (i + rng() * 0.8) / 48;
-    const bx = 20 + u * (size - 40);
+    const bx = 20 + u * (vSize - 40);
     const h = 145 + rng() * 205;
     const lean = (u - 0.5) * 95 + (rng() - 0.5) * 105;
     const baseW = 16 + rng() * 13;
@@ -213,7 +220,7 @@ function createDenseGrassTuftTexture() {
   const mainBlades = 84;
   for (let i = 0; i < mainBlades; i++) {
     const u = (i + 0.12 + rng() * 0.76) / mainBlades;
-    const bx = 16 + u * (size - 32);
+    const bx = 16 + u * (vSize - 32);
     const archEnv = 0.72 + 0.28 * Math.sin(u * Math.PI);
     const h = (255 + rng() * 235) * archEnv;
     const outward = (u - 0.5) * 140;
@@ -225,19 +232,19 @@ function createDenseGrassTuftTexture() {
   // Layer 3: 12 delicate tall meadow fescue seed heads / golden-ochre panicles
   for (let s = 0; s < 12; s++) {
     const u = (s + 0.5 + (rng() - 0.5) * 0.5) / 12;
-    const bx = 54 + u * (size - 108);
+    const bx = 54 + u * (vSize - 108);
     const h = 350 + rng() * 135;
     const lean = (u - 0.5) * 110 + (rng() - 0.5) * 70;
     const tipX = bx + lean;
-    const tipY = size - h;
+    const tipY = vSize - h;
     const ctrlX = bx + lean * 0.35;
-    const ctrlY = size - h * 0.56;
+    const ctrlY = vSize - h * 0.56;
 
     // Fine culm stem
     ctx.strokeStyle = '#6f853c';
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(bx, size);
+    ctx.moveTo(bx, vSize);
     ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
     ctx.stroke();
 
@@ -246,7 +253,7 @@ function createDenseGrassTuftTexture() {
       const t = 0.76 + (k / 10) * 0.24;
       const omt = 1.0 - t;
       const sx = omt * omt * bx + 2 * omt * t * ctrlX + t * t * tipX;
-      const sy = omt * omt * size + 2 * omt * t * ctrlY + t * t * tipY;
+      const sy = omt * omt * vSize + 2 * omt * t * ctrlY + t * t * tipY;
       const side = (k % 2 === 0 ? 1 : -1) * (4.0 + rng() * 6.5);
       ctx.fillStyle = rng() > 0.35 ? '#aaa368' : '#989056';
       ctx.beginPath();
@@ -254,6 +261,7 @@ function createDenseGrassTuftTexture() {
       ctx.fill();
     }
   }
+  ctx.restore();
 
   // Bleed-fill transparent alpha=0 pixels with olive-meadow green (58, 86, 36) to kill pale mipmap halo strips on far slopes
   const imgData = ctx.getImageData(0, 0, size, size);
@@ -271,13 +279,14 @@ function createDenseGrassTuftTexture() {
       d[i + 2] = Math.round(36 + (d[i + 2] - 36) * k);
     }
   }
+  c.width = 0; c.height = 0;
   const tex = new THREE.DataTexture(d, size, size, THREE.RGBAFormat);
   tex.flipY = true;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = 4;
+  tex.anisotropy = isMobile ? 1 : 4;
   tex.premultiplyAlpha = false;
   tex.needsUpdate = true;
   return tex;
@@ -423,7 +432,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
           float cSh2 = vCloudShadow;
           float sunDot2 = clamp(dot(fN2, uSunDir), 0.0, 1.0);
           float wrapL2 = max(dot(fN2, uSunDir) * 0.65 + 0.35, 0.0);
-          float backL2 = pow(clamp(dot(fV2, -uSunDir), 0.0, 1.0), ${petalShading ? '2.0' : '2.4'}) * smoothstep(0.05, 0.88, wrapL2);
+          ${isMobile && !petalShading ? 'float blDot = clamp(dot(fV2, -uSunDir), 0.0, 1.0); float backL2 = blDot * blDot * smoothstep(0.05, 0.88, wrapL2);' : `float backL2 = pow(clamp(dot(fV2, -uSunDir), 0.0, 1.0), ${petalShading ? '2.0' : '2.4'}) * smoothstep(0.05, 0.88, wrapL2);`}
           float tipTrans2 = smoothstep(${petalShading ? '0.16, 0.95' : '0.26, 0.98'}, vFolH);
           float tipSheen2 = tipTrans2 * ${petalShading ? 'wrapL2 * 0.38' : 'wrapL2 * 0.24'};
           ${isMobile && !petalShading ? '' : `vec3 fH2 = normalize(uSunDir + fV2);
@@ -818,6 +827,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     hazeEnd: 180.0,
     hazeMax: 0.52,
     meadowMacroField: true,
+    isMobile: isMobileDev,
   });
 
   const grassSpots = [];
@@ -843,7 +853,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     const camDist = Math.hypot(x + 8.4, z - 13.2);
     const nearLush = 0.85 + 0.35 * (1.0 - smoothstep(2.0, 16.0, camDist));
     grassSpots.push({ x, y: y - 0.06, z, s: (0.82 + rng() * 0.42) * nearLush });
-    if (grassSpots.length >= (isMobileDev ? 350 : 1250)) break;
+    if (grassSpots.length >= (isMobileDev ? 180 : 1250)) break;
   }
 
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassSpots.length);
@@ -877,8 +887,8 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   group.add(grassInst);
 
   // --- B. TIER-2 ULTRA-DENSE 8-TRI BOTANICAL GRASS TUFT CARDS (13,000 x 8 = 104,000 tris desktop / 9,200 x 8 = 73,600 tris mobile, 1 draw call!) ---
-  const tuftTex = createDenseGrassTuftTexture();
-  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.02 : 1.0);
+  const tuftTex = createDenseGrassTuftTexture(isMobileDev);
+  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.12 : 1.0);
   const tuftMat = new THREE.MeshStandardMaterial({
     map: tuftTex,
     alphaTest: 0.36,
@@ -913,14 +923,14 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     return true;
   }
 
-  const TARGET_TUFTS = isMobileDev ? 3800 : 8500;
+  const TARGET_TUFTS = isMobileDev ? 2200 : 8500;
   const hillGrassSpots = [];
 
   // Pass 1: Isotropic 2D R2 quasirandom (plastic-constant) low-discrepancy scatter carpeting
   // foreground, lakeside banks, left/right rolling hills, and ALL green hills behind the oaks up to z = -66 with ZERO row striping!
   const R2_A1 = 0.7548776662466927;
   const R2_A2 = 0.5698402909980532;
-  const totalSamples = isMobileDev ? 15500 : 22500;
+  const totalSamples = isMobileDev ? 9500 : 22500;
   for (let n = 1; n <= totalSamples && hillGrassSpots.length < TARGET_TUFTS; n++) {
     const uNorm = (0.5 + R2_A1 * n) % 1.0;
     const vNorm = (0.5 + R2_A2 * n) % 1.0;
@@ -944,7 +954,8 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
   // Pass 2: Extra overlapping density across rolling hills behind oaks & lakeside banks (to z = -66)
   let safety = 0;
-  while (hillGrassSpots.length < TARGET_TUFTS && safety < 55000) {
+  const maxSafety = isMobileDev ? 20000 : 55000;
+  while (hillGrassSpots.length < TARGET_TUFTS && safety < maxSafety) {
     safety++;
     const z = 16.0 - Math.pow(rng(), 0.94) * 82.0;
     const xSpan = 28.0 + Math.max(0.0, -z) * 0.82;
@@ -1155,7 +1166,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   }
   const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockSpots.length);
   rockInst.castShadow = false;
-  rockInst.receiveShadow = true;
+  rockInst.receiveShadow = !isMobileDev;
   rockSpots.forEach((rk, i) => {
     dummy.position.set(rk.x, rk.y, rk.z);
     dummy.rotation.set((rng() - 0.5) * 0.38, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.38);
@@ -1173,7 +1184,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   group.add(rockInst);
 
   // --- D. NATURAL BOTANICAL POPPIES & BUTTERCUPS (~18% DESATURATED FOR PHOTO HARMONY) ---
-  const blossomTex = createBlossomTexture();
+  const blossomTex = createBlossomTexture(isMobileDev);
   const poppyGeo = build3DPoppyClusterGeo();
   const poppyMat = new THREE.MeshStandardMaterial({
     map: blossomTex,
@@ -1233,7 +1244,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
   const poppyInst = new THREE.InstancedMesh(poppyGeo, poppyMat, poppySpots.length);
   poppyInst.castShadow = false;
-  poppyInst.receiveShadow = true;
+  poppyInst.receiveShadow = !isMobileDev;
   poppySpots.forEach((f, i) => {
     dummy.position.set(f.x, f.y, f.z);
     dummy.rotation.set(0, rng() * Math.PI * 2.0, 0);
@@ -1293,7 +1304,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
   const lupineInst = new THREE.InstancedMesh(lupineGeo, lupineMat, lupineSpots.length);
   lupineInst.castShadow = false;
-  lupineInst.receiveShadow = true;
+  lupineInst.receiveShadow = !isMobileDev;
   lupineSpots.forEach((f, i) => {
     dummy.position.set(f.x, f.y, f.z);
     dummy.rotation.set((rng() - 0.5) * 0.24, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.24);
@@ -1311,28 +1322,31 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   group.add(lupineInst);
 
   // --- F. EMERGENT LAKESIDE REEDS & SEDGES (1 DRAW CALL, ~220 x 12 = 2,640 TRIS) ---
-  function createLakesideReedTexture() {
-    const size = 512;
+  function createLakesideReedTexture(isMobile = false) {
+    const size = isMobile ? 256 : 512;
+    const vSize = 512;
     const c = document.createElement('canvas');
     c.width = size; c.height = size;
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, size, size);
+    ctx.save();
+    ctx.scale(size / vSize, size / vSize);
     const rRng = createRng(67213);
 
     // 34 slender arching sedge/reed blades tapering cleanly upward
     for (let i = 0; i < 34; i++) {
       const u = (i + 0.15 + rRng() * 0.7) / 34;
-      const bx = 56 + u * (size - 112);
+      const bx = 56 + u * (vSize - 112);
       const archEnv = 0.65 + 0.35 * Math.sin(u * Math.PI);
       const h = (260 + rRng() * 230) * archEnv;
       const lean = (u - 0.5) * 165 + (rRng() - 0.5) * 85;
       const tipX = bx + lean;
-      const tipY = size - h;
+      const tipY = vSize - h;
       const ctrlX = bx + lean * 0.32;
-      const ctrlY = size - h * 0.62;
+      const ctrlY = vSize - h * 0.62;
       const baseW = 7.5 + rRng() * 5.5;
 
-      const grad = ctx.createLinearGradient(bx, size, tipX, tipY);
+      const grad = ctx.createLinearGradient(bx, vSize, tipX, tipY);
       const warm = rRng();
       grad.addColorStop(0.0, '#22361c');
       grad.addColorStop(0.45, warm > 0.3 ? '#46682c' : '#587230');
@@ -1341,9 +1355,9 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.moveTo(bx - baseW * 0.5, size + 4);
+      ctx.moveTo(bx - baseW * 0.5, vSize + 4);
       ctx.quadraticCurveTo(ctrlX - baseW * 0.22, ctrlY, tipX, tipY);
-      ctx.quadraticCurveTo(ctrlX + baseW * 0.22, ctrlY, bx + baseW * 0.5, size + 4);
+      ctx.quadraticCurveTo(ctrlX + baseW * 0.22, ctrlY, bx + baseW * 0.5, vSize + 4);
       ctx.closePath();
       ctx.fill();
     }
@@ -1354,20 +1368,20 @@ export function createMeadowFoliage(sunDir, windUniforms) {
       const h = 365 + rRng() * 105;
       const lean = (k - 1.5) * 38 + (rRng() - 0.5) * 24;
       const tipX = bx + lean;
-      const tipY = size - h;
+      const tipY = vSize - h;
       const ctrlX = bx + lean * 0.38;
-      const ctrlY = size - h * 0.58;
+      const ctrlY = vSize - h * 0.58;
 
       ctx.strokeStyle = '#4e682c';
       ctx.lineWidth = 4.2;
       ctx.beginPath();
-      ctx.moveTo(bx, size);
+      ctx.moveTo(bx, vSize);
       ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
       ctx.stroke();
 
       // Velvety dark umber bulrush head
       const hx = bx * 0.16 + ctrlX * 0.34 + tipX * 0.50;
-      const hy = size * 0.16 + ctrlY * 0.34 + tipY * 0.50;
+      const hy = vSize * 0.16 + ctrlY * 0.34 + tipY * 0.50;
       const ang = Math.atan2(tipY - ctrlY, tipX - ctrlX) + Math.PI * 0.5;
       ctx.save();
       ctx.translate(hx, hy);
@@ -1378,6 +1392,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
       ctx.fill();
       ctx.restore();
     }
+    ctx.restore();
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -1426,7 +1441,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     return geo;
   }
 
-  const reedTex = createLakesideReedTexture();
+  const reedTex = createLakesideReedTexture(isMobileDev);
   const reedGeo = buildReedClusterGeo();
   const reedMat = new THREE.MeshStandardMaterial({
     map: reedTex,
@@ -1440,6 +1455,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     hazeStart: 64.0,
     hazeEnd: 175.0,
     hazeMax: 0.52,
+    isMobile: isMobileDev,
   });
 
   const reedSpots = [];
@@ -1516,7 +1532,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
   const reedInst = new THREE.InstancedMesh(reedGeo, reedMat, reedSpots.length);
   reedInst.castShadow = false;
-  reedInst.receiveShadow = true;
+  reedInst.receiveShadow = !isMobileDev;
   reedSpots.forEach((rd, i) => {
     dummy.position.set(rd.x, rd.y, rd.z);
     // Natural wind/waterward lean up to ~16 deg
