@@ -1424,11 +1424,11 @@ export function createMeadowPond(sunDir, renderer) {
 
   const lookDir = new THREE.Vector3();
   const targetPt = new THREE.Vector3();
-  const lastCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
-  const lastCamQuat = new THREE.Quaternion();
+  const prevCamMat = new THREE.Matrix4();
   let lastCamFov = -1;
   let reflFrame = 0;
   let causFrame = 0;
+  let hasFirstRefl = false;
   let refractDirty = true;
   let reflectDirty = true;
   let reflectExclude = null;
@@ -1451,22 +1451,28 @@ export function createMeadowPond(sunDir, renderer) {
       }
     }
 
+    // Camera-aware reflection cadence (ported from desert-oasis-threejs):
+    // - Update immediately whenever camera moves (zero reflection lag/judder during orbit)
+    // - When camera is static, 0 full-scene reflection/refraction passes except on sky bake refresh
     const fIdx = reflFrame++;
-    const camMoved = (fIdx === 0)
-      || (camera.position.distanceToSquared(lastCamPos) > 1e-4)
-      || (Math.abs(1.0 - Math.abs(camera.quaternion.dot(lastCamQuat))) > 1e-5)
-      || (Math.abs(camera.fov - lastCamFov) > 1e-4);
+    camera.updateMatrixWorld();
+    let camMoved = !hasFirstRefl || (Math.abs(camera.fov - lastCamFov) > 1e-4);
+    if (!camMoved) {
+      const a = camera.matrixWorld.elements, b = prevCamMat.elements;
+      for (let i = 0; i < 16; i++) {
+        if (Math.abs(a[i] - b[i]) > 1e-5) { camMoved = true; break; }
+      }
+    }
     if (camMoved) {
-      lastCamPos.copy(camera.position);
-      lastCamQuat.copy(camera.quaternion);
+      prevCamMat.copy(camera.matrixWorld);
       lastCamFov = camera.fov;
+      hasFirstRefl = true;
       refractDirty = true;
       reflectDirty = true;
     }
 
-    // 0 full-scene refraction/reflection re-renders while camera is stationary/locked; on mobile skip refractTarget & throttle reflectTarget to every 5th frame
     const doRefract = !isMobileRt && ((fIdx === 0) || refractDirty);
-    const doReflect = (fIdx === 0) || !!skyRefreshed || (reflectDirty && (!isMobileRt || (fIdx % 5 === 0)));
+    const doReflect = (fIdx === 0) || !!skyRefreshed || reflectDirty;
 
     if (doRefract) {
       refractDirty = false;
