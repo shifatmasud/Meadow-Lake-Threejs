@@ -146,7 +146,7 @@ function initMeadowLakeScene() {
   const getDpr = (w = container.clientWidth || window.innerWidth || 1280, h = container.clientHeight || window.innerHeight || 720) => {
     const raw = window.devicePixelRatio || 1;
     if (isMobileDev) {
-      const maxDprForBudget = Math.sqrt(328000 / Math.max(1, w * h));
+      const maxDprForBudget = Math.sqrt(245000 / Math.max(1, w * h));
       return Math.min(raw, 1.0, maxDprForBudget);
     }
     return Math.min(raw, 1.2);
@@ -158,7 +158,7 @@ function initMeadowLakeScene() {
   renderer.toneMappingExposure = 1.04;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = isMobileDev ? THREE.BasicShadowMap : THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   container.appendChild(renderer.domElement);
@@ -393,7 +393,7 @@ function initMeadowLakeScene() {
   const waterPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -WATER_LEVEL);
   const waterHit = new THREE.Vector3();
   let lastWakeMs = 0, lastHitX = 999, lastHitZ = 999, lastPtrX = 0, lastPtrY = 0;
-  let scrubWindBoost = 0, targetParallaxX = 0, targetParallaxY = 0, curParallaxX = 0, curParallaxY = 0;
+  let scrubWindBoost = 0, targetParallaxX = 0, targetParallaxY = 0, curParallaxX = 0, curParallaxY = 0, appliedParallaxX = 0, appliedParallaxY = 0;
   let isDraggingOrbit = false, waterElapsed = 0, downX = 0, downY = 0;
 
   function intersectWater(clientX, clientY) {
@@ -458,6 +458,7 @@ function initMeadowLakeScene() {
       handleWakeTrail(rect.left + (nx * 0.5 + 0.5) * rect.width, rect.top + (-ny * 0.5 + 0.5) * rect.height, true);
     },
     setCamera: (px, py, pz, tx, ty, tz) => {
+      targetParallaxX = 0; targetParallaxY = 0; curParallaxX = 0; curParallaxY = 0; appliedParallaxX = 0; appliedParallaxY = 0;
       camera.position.set(px, py, pz);
       controls.target.set(tx, ty, tz);
       camera.lookAt(tx, ty, tz);
@@ -645,13 +646,26 @@ function initMeadowLakeScene() {
     trees.windUniforms.uWindAmp.value = Math.min(0.42, windAmp + scrubWindBoost);
     curParallaxX += (targetParallaxX - curParallaxX) * Math.min(1, dt * 4.0);
     curParallaxY += (targetParallaxY - curParallaxY) * Math.min(1, dt * 4.0);
+    if (Math.abs(targetParallaxX - curParallaxX) < 0.0005) curParallaxX = targetParallaxX;
+    if (Math.abs(targetParallaxY - curParallaxY) < 0.0005) curParallaxY = targetParallaxY;
     sky.update(dt);
     const skyRefreshed = sky.renderBake ? sky.renderBake(renderer) : false;
     trees.update(now * 0.001);
     controls.update();
-    if (!isDraggingOrbit && (Math.abs(curParallaxX) > 0.0005 || Math.abs(curParallaxY) > 0.0005)) {
-      camera.position.x += curParallaxX * 0.012;
-      camera.position.y += curParallaxY * 0.010;
+    if (!isDraggingOrbit) {
+      const nextPX = Math.abs(curParallaxX) > 0.0005 ? curParallaxX * 0.14 : 0.0;
+      const nextPY = Math.abs(curParallaxY) > 0.0005 ? curParallaxY * 0.11 : 0.0;
+      const dPX = nextPX - appliedParallaxX;
+      const dPY = nextPY - appliedParallaxY;
+      if (Math.abs(dPX) > 1e-5 || Math.abs(dPY) > 1e-5) {
+        camera.position.x += dPX;
+        camera.position.y += dPY;
+        appliedParallaxX = nextPX;
+        appliedParallaxY = nextPY;
+      }
+    } else {
+      appliedParallaxX = 0;
+      appliedParallaxY = 0;
     }
     water.mesh.update(renderer, scene, camera, dt, skyRefreshed);
     renderWithPostFX();

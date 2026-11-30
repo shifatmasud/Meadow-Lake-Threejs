@@ -694,7 +694,7 @@ export function createMeadowTrees(sunDir) {
     side: THREE.DoubleSide,
   });
 
-  canopyMat.customProgramCacheKey = () => 'meadow-canopy-oak-v19';
+  canopyMat.customProgramCacheKey = () => 'meadow-canopy-oak-v20';
   canopyMat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uCloudTime = CLOUD_SHADOW_UNIFORMS.uTime;
@@ -706,12 +706,13 @@ export function createMeadowTrees(sunDir) {
     shader.uniforms.uRealLeavesDiff = { value: REAL_SCANS.realLeavesDiff };
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aCrownRadNorm;\nuniform float uTime;\nuniform float uWindAmp;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;')
+      .replace('#include <common>', `#include <common>\nattribute float aCrownRadNorm;\nuniform float uTime;\nuniform float uWindAmp;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\nvarying float vCanCloudShadow;\n${CLOUD_SHADOW_GLSL}`)
       .replace('#include <begin_vertex>', /* glsl */ `
         #include <begin_vertex>
         vCanLocalPos = position;
         vCrownRadNorm = aCrownRadNorm;
         vec3 instOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        vCanCloudShadow = getVolumetricCloudShadow(instOrigin);
         float ph = dot(instOrigin.xz, vec2(0.35, 0.28));
         float amp = uWindAmp * 0.30;
         transformed.x += sin(uTime * 1.1 + ph + position.y * 0.8) * amp;
@@ -724,7 +725,7 @@ export function createMeadowTrees(sunDir) {
       `);
 
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 uSunDir;\nuniform vec3 uHazeColor;\nuniform sampler2D uRealLeavesDiff;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\n${CLOUD_SHADOW_GLSL}`)
+      .replace('#include <common>', '#include <common>\nuniform vec3 uSunDir;\nuniform vec3 uHazeColor;\nuniform sampler2D uRealLeavesDiff;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\nvarying float vCanCloudShadow;')
       .replace('#include <map_fragment>', /* glsl */ `
         #ifdef USE_MAP
           vec4 sampledDiffuseColor = texture2D( map, vMapUv );
@@ -760,7 +761,7 @@ export function createMeadowTrees(sunDir) {
         float photoLuma = dot(photoMicro, vec3(0.299, 0.587, 0.114));
         diffuseColor.rgb *= mix(0.86, 1.16, clamp(photoLuma * 1.35, 0.0, 1.0));
 
-        float cSh = getVolumetricCloudShadow(vCanWorldPos);
+        float cSh = vCanCloudShadow;
         vec3 cV = normalize(cameraPosition - vCanWorldPos);
         vec3 cN = normalize(vCanWorldNorm);
         // Carve darker interior branch-cavity AO so crowns have crisp depth instead of marshmallow puffballs
