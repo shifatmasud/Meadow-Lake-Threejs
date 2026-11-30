@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Rainbow Meadow Pond — Three.js 0.187.0 WebGL2</title>
+  <title>Meadow Lake — Three.js 0.187.0 WebGL2</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2216%22 fill=%22%233a84d4%22/%3E%3Cpath d=%22M10 42 A22 22 0 0 1 54 42%22 stroke=%22%23ff7675%22 stroke-width=%224%22 fill=%22none%22/%3E%3Cpath d=%22M14 42 A18 18 0 0 1 50 42%22 stroke=%22%23ffeaa7%22 stroke-width=%224%22 fill=%22none%22/%3E%3Cpath d=%22M18 42 A14 14 0 0 1 46 42%22 stroke=%22%2374b9ff%22 stroke-width=%224%22 fill=%22none%22/%3E%3Cpath d=%22M6 48 Q32 38 58 48 L58 58 L6 58 Z%22 fill=%22%236ab04c%22/%3E%3C/svg%3E" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -95,7 +95,10 @@
     }
     @media (max-width: 640px) {
       .scrub-hint { display: none; }
-      .scrub-slider { width: 88px; }
+      .scrub-dock { gap: 5px; padding: 5px 8px; max-width: calc(100vw - 16px); }
+      .scrub-dock .scrub-slider { width: 58px; min-width: 58px; flex: 0 0 58px; }
+      .sound-btn { padding: 4px 7px; font-size: 10px; gap: 4px; }
+      .scrub-wrap { gap: 5px; font-size: 10px; }
     }
     .hud-pill {
       position: fixed;
@@ -170,7 +173,7 @@
       color: #d2e6f5;
       margin-bottom: 4px;
     }
-    input[type="range"] { width: 100%; accent-color: #74c7ff; cursor: pointer; }
+    .hud-panel input[type="range"] { width: 100%; accent-color: #74c7ff; cursor: pointer; }
     .badge-row {
       display: flex;
       justify-content: space-between;

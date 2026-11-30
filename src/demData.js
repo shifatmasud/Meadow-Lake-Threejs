@@ -9,7 +9,9 @@ export function sampleRealDem(u, v) {
   const x = Math.max(0, Math.min(S - 1.001, u * (S - 1)));
   const y = Math.max(0, Math.min(S - 1.001, v * (S - 1)));
   const x0 = Math.floor(x), y0 = Math.floor(y);
-  const fx = x - x0, fy = y - y0;
+  const fxRaw = x - x0, fyRaw = y - y0;
+  const fx = fxRaw * fxRaw * (3.0 - 2.0 * fxRaw);
+  const fy = fyRaw * fyRaw * (3.0 - 2.0 * fyRaw);
   const i00 = y0 * S + x0;
   const h00 = REAL_DEM_DATA[i00];
   const h10 = REAL_DEM_DATA[i00 + 1];

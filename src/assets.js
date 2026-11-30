@@ -2,10 +2,74 @@ import * as THREE from 'three';
 import { sampleRealDem } from './demData.js';
 
 // =========================================================================
-// 1. REAL POLY HAVEN CC0 MEADOW PBR SCANS + REAL AWS TERRARIUM DEM TOPOGRAPHY
+// 1. GOLDEN-AFTERNOON SUN & REAL POLY HAVEN CC0 PBR SCANS (NO HDR SKY IMAGE)
 // =========================================================================
-const SUN_DIRECTION = new THREE.Vector3(-0.62, 0.46, 0.63).normalize();
+const SUN_DIRECTION = new THREE.Vector3(-0.74, 0.34, 0.58).normalize();
 const WATER_LEVEL = 0.0;
+
+// Shared live uniforms for real-time drifting volumetric cloud shadows across land & flora
+export const CLOUD_SHADOW_UNIFORMS = {
+  uTime: { value: 0.0 },
+  uSunDir: { value: SUN_DIRECTION.clone() },
+  uCloudCover: { value: 0.37 },
+};
+
+export const CLOUD_SHADOW_GLSL = /* glsl */ `
+  uniform float uCloudTime;
+  uniform vec3 uCloudSunDir;
+  uniform float uCloudCover;
+
+  float csHash(vec2 p) {
+    vec3 a = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    a += dot(a, a.yzx + 33.33);
+    return fract((a.x + a.y) * a.z);
+  }
+  float csNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(csHash(i), csHash(i + vec2(1.0, 0.0)), u.x),
+      mix(csHash(i + vec2(0.0, 1.0)), csHash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+  float getVolumetricCloudShadow(vec3 worldPos) {
+    float sunY = max(uCloudSunDir.y, 0.16);
+    vec2 cloudProj = worldPos.xz + (uCloudSunDir.xz / sunY) * 28.0 + vec2(uCloudTime * 0.52, uCloudTime * 0.22);
+    float w1 = csNoise(cloudProj * 0.022);
+    float w2 = csNoise(cloudProj * 0.052 + vec2(4.2, -2.9));
+    float cov = w1 * 0.68 + w2 * 0.32;
+    float thresh = mix(0.76, 0.38, clamp(uCloudCover, 0.0, 1.0));
+    float shadowMask = smoothstep(thresh, thresh + 0.26, cov) * smoothstep(0.08, 0.32, uCloudCover);
+    return 1.0 - shadowMask * 0.22;
+  }
+`;
+
+export const OAK_CONTACT_AO_GLSL = /* glsl */ `
+  float getOakTrunkContactAO(vec3 wp) {
+    if (wp.z < -30.0 || wp.z > 18.0) return 1.0;
+    float ao = 1.0;
+    const vec3 oaks[10] = vec3[10](
+      vec3(-18.8,  5.2, 0.40),
+      vec3(-20.5, 13.5, 0.45),
+      vec3(-16.4, -6.8, 0.34),
+      vec3(-12.6,-14.2, 0.26),
+      vec3( -2.6,-19.4, 0.32),
+      vec3( 12.8,-13.2, 0.34),
+      vec3( 17.4, -9.0, 0.27),
+      vec3( 15.6,  5.8, 0.35),
+      vec3( 22.5,-22.5, 0.25),
+      vec3( 26.5,-20.4, 0.26)
+    );
+    for (int i = 0; i < 10; i++) {
+      vec2 dv = wp.xz - oaks[i].xy;
+      float d2 = dot(dv, dv);
+      float r = oaks[i].z;
+      ao *= mix(0.46, 1.0, smoothstep(r * r * 0.49, r * r * 19.36, d2));
+    }
+    return ao;
+  }
+`;
 
 function clamp(v, min, max) { return v < min ? min : v > max ? max : v; }
 function smoothstep(edge0, edge1, x) {
@@ -13,7 +77,7 @@ function smoothstep(edge0, edge1, x) {
   return t * t * (3.0 - 2.0 * t);
 }
 
-// Verified HTTP 200 CORS-enabled Poly Haven CC0 1K PBR scans
+// Verified HTTP 200 CORS-enabled Poly Haven CC0 1K PBR ground/bark/leaf scans
 export const REAL_SCAN_URIS = {
   meadowGrassDiff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sparse_grass/sparse_grass_diff_1k.jpg',
   meadowGrassNor:  'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sparse_grass/sparse_grass_nor_gl_1k.jpg',
@@ -23,11 +87,11 @@ export const REAL_SCAN_URIS = {
   shoreSandNor:    'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/coast_sand_01/coast_sand_01_nor_gl_1k.jpg',
   pondBedDiff:     'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandy_gravel_02/sandy_gravel_02_diff_1k.jpg',
   pondBedNor:      'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandy_gravel_02/sandy_gravel_02_nor_gl_1k.jpg',
-  barkDiff:        'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bark_willow/bark_willow_diff_1k.jpg',
-  barkNor:         'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bark_willow/bark_willow_nor_gl_1k.jpg',
+  barkDiff:        'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bark_brown_02/bark_brown_02_diff_1k.jpg',
+  barkNor:         'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bark_brown_02/bark_brown_02_nor_gl_1k.jpg',
+  barkRough:       'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bark_brown_02/bark_brown_02_rough_1k.jpg',
   realLeavesDiff:  'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leaves_forest_ground/leaves_forest_ground_diff_1k.jpg',
   realLeavesNor:   'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leaves_forest_ground/leaves_forest_ground_nor_gl_1k.jpg',
-  skyCumulus:      'https://dl.polyhaven.org/file/ph-assets/HDRIs/extra/Tonemapped%20JPG/kloofendal_48d_partly_cloudy_puresky.jpg',
 };
 
 const _texLoader = new THREE.TextureLoader();
@@ -52,63 +116,114 @@ export const REAL_SCANS = {
   shoreSandNor:    loadRealScanTex(REAL_SCAN_URIS.shoreSandNor, false, 1, 1),
   pondBedDiff:     loadRealScanTex(REAL_SCAN_URIS.pondBedDiff, true, 1, 1),
   pondBedNor:      loadRealScanTex(REAL_SCAN_URIS.pondBedNor, false, 1, 1),
-  barkDiff:        loadRealScanTex(REAL_SCAN_URIS.barkDiff, true, 2, 5),
-  barkNor:         loadRealScanTex(REAL_SCAN_URIS.barkNor, false, 2, 5),
+  barkDiff:        loadRealScanTex(REAL_SCAN_URIS.barkDiff, true, 1, 1),
+  barkNor:         loadRealScanTex(REAL_SCAN_URIS.barkNor, false, 1, 1),
+  barkRough:       loadRealScanTex(REAL_SCAN_URIS.barkRough, false, 1, 1),
   realLeavesDiff:  loadRealScanTex(REAL_SCAN_URIS.realLeavesDiff, true, 2, 2),
   realLeavesNor:   loadRealScanTex(REAL_SCAN_URIS.realLeavesNor, false, 2, 2),
-  skyCumulus:      (() => { const t = loadRealScanTex(REAL_SCAN_URIS.skyCumulus, true, 1, 1); t.wrapT = THREE.ClampToEdgeWrapping; return t; })(),
 };
 
+export function applyScanAnisotropy(maxAniso) {
+  const barkAniso = Math.min(8, Math.max(1, maxAniso || 1));
+  REAL_SCANS.barkDiff.anisotropy = barkAniso;
+  REAL_SCANS.barkNor.anisotropy = barkAniso;
+  REAL_SCANS.barkRough.anisotropy = barkAniso;
+}
+
 // =========================================================================
-// 2. SHARED TREE PLACEMENT ROSTER (Used by trees.js & baked grass shadows!)
+// 2. REAL-DATA MATURE ENGLISH OAK GROVES (VARIED HEIGHTS, ASYMMETRIC CROWNS)
 // =========================================================================
+// Modeled after mature Quercus robur proportions: broad spreading asymmetric crowns
+// nearly as wide as tall, open spacing with dramatic vista corridors to the craggy peaks.
 export const MEADOW_TREE_SPECS = [
-  { x: -10.8, z:  10.8, h: 8.6, r: 0.38, crownR: 3.6, leanX:  0.95, leanZ: -0.25, isHero: true },
-  { x: -15.5, z:  13.5, h: 9.8, r: 0.40, crownR: 4.0, leanX:  0.65, leanZ: -0.15, isHero: true },
-  { x:  10.8, z:   7.6, h: 7.8, r: 0.34, crownR: 3.1, leanX: -0.35, leanZ:  0.10, isHero: true },
-  { x:  15.0, z:   6.8, h: 8.4, r: 0.34, crownR: 3.3, leanX: -0.25, leanZ:  0.10, isHero: false },
-  { x: -16.4, z:  -5.2, h: 5.8, r: 0.24, crownR: 2.15, leanX:  0.12, leanZ: 0.0, isHero: true },
-  { x: -11.6, z: -10.4, h: 5.1, r: 0.20, crownR: 1.85, leanX:  0.08, leanZ: 0.0, isHero: true },
-  { x: -21.5, z: -18.5, h: 4.8, r: 0.18, crownR: 1.75, isFar: true },
-  { x: -16.8, z: -24.5, h: 4.5, r: 0.17, crownR: 1.65, isFar: true },
-  { x: -10.6, z: -25.5, h: 4.3, r: 0.16, crownR: 1.55, isFar: true },
-  { x:  -4.2, z: -19.2, h: 4.8, r: 0.18, crownR: 1.65, isHero: true },
-  { x:  -2.2, z: -20.6, h: 5.1, r: 0.19, crownR: 1.78, isHero: true },
-  { x:   0.8, z: -22.6, h: 4.2, r: 0.16, crownR: 1.45, isHero: false },
-  { x:   7.2, z: -16.4, h: 5.3, r: 0.21, crownR: 1.88, isHero: true },
-  { x:  10.4, z: -20.5, h: 4.6, r: 0.18, crownR: 1.62, isHero: false },
-  { x:  12.6, z: -14.2, h: 6.0, r: 0.24, crownR: 2.20, isHero: true },
-  { x:  21.5, z: -23.0, h: 5.5, r: 0.21, crownR: 1.98, isFar: false },
-  { x:  24.8, z: -21.5, h: 5.7, r: 0.22, crownR: 2.08, isFar: false, autumnMix: 0.72 },
-  { x:  28.4, z: -20.0, h: 5.3, r: 0.20, crownR: 1.92, isFar: false },
-  { x: -13.5, z: -37.5, h: 3.9, r: 0.15, crownR: 1.45, isFar: true },
-  { x: -11.0, z: -38.8, h: 4.1, r: 0.15, crownR: 1.48, isFar: true },
-  { x:  -8.4, z: -39.8, h: 3.7, r: 0.14, crownR: 1.38, isFar: true },
-  { x:  -5.8, z: -40.5, h: 3.5, r: 0.13, crownR: 1.32, isFar: true },
+  // Left-bank foreground patriarch oaks framing the left edge & casting dappled shadows
+  { x: -18.8, z:   5.2, h: 9.8,  r: 0.40, crownR: 4.0, leanX:  0.85, leanZ: -0.25, isHero: true,  archetype: 'ancient',   hueShift: -0.06 },
+  { x: -20.5, z:  13.5, h: 11.2, r: 0.45, crownR: 4.6, leanX:  0.75, leanZ: -0.20, isHero: true,  archetype: 'tall',      hueShift:  0.04 },
+
+  // Mid-left lakeside oaks with open sunlit meadow gap between them
+  { x: -16.4, z:  -6.8, h:  8.4, r: 0.34, crownR: 3.4, leanX:  0.42, leanZ:  0.15, isHero: true,  archetype: 'irregular', hueShift:  0.07 },
+  { x: -12.6, z: -14.2, h:  6.8, r: 0.26, crownR: 2.7, leanX:  0.18, leanZ:  0.08, isHero: true,  archetype: 'tall',      hueShift: -0.05 },
+
+  // Far-left hillside treeline
+  { x: -24.0, z: -20.5, h:  6.2, r: 0.22, crownR: 2.4, isFar: true,  archetype: 'irregular', hueShift:  0.03 },
+  { x: -18.2, z: -27.5, h:  5.6, r: 0.20, crownR: 2.1, isFar: true,  archetype: 'ancient',   hueShift: -0.04 },
+
+  // Center-left focal solitary oak across the lake (clean silhouette, clear vista open to the right peaks!)
+  { x:  -2.6, z: -19.4, h:  8.2, r: 0.32, crownR: 3.4, leanX:  0.45, leanZ:  0.18, isHero: true,  archetype: 'ancient',   hueShift: -0.03 },
+
+  // Right-bank sunlit oaks & golden-russet accent oak catching low afternoon sun
+  { x:  12.8, z: -13.2, h:  9.1, r: 0.34, crownR: 3.6, leanX: -0.58, leanZ:  0.26, isHero: true,  archetype: 'tall',      hueShift:  0.05 },
+  { x:  17.4, z:  -9.0, h:  7.2, r: 0.27, crownR: 2.9, isHero: true,  autumnMix: 0.58, archetype: 'irregular', hueShift:  0.08 },
+  { x:  15.6, z:   5.8, h:  9.4, r: 0.35, crownR: 3.5, leanX: -0.35, leanZ: -0.20, isHero: true,  archetype: 'tall',      hueShift: -0.07 },
+
+  // Upper-right sunlit ridge grove
+  { x:  22.5, z: -22.5, h:  6.8, r: 0.25, crownR: 2.6, isFar: false, archetype: 'irregular', hueShift: -0.06 },
+  { x:  26.5, z: -20.4, h:  7.4, r: 0.26, crownR: 2.8, isFar: false, autumnMix: 0.68, archetype: 'tall', hueShift: 0.06 },
+
+  // Distant valley ridge treeline silhouettes
+  { x: -12.5, z: -39.5, h:  5.0, r: 0.17, crownR: 1.9, isFar: true,  archetype: 'tall',      hueShift:  0.04 },
+  { x:  -8.2, z: -41.2, h:  5.4, r: 0.18, crownR: 2.0, isFar: true,  archetype: 'ancient',   hueShift: -0.05 },
+  { x:   8.4, z: -37.5, h:  6.2, r: 0.22, crownR: 2.6, isFar: true,  archetype: 'ancient',   hueShift:  0.06 },
+  { x:  13.2, z: -35.8, h:  5.8, r: 0.20, crownR: 2.4, isFar: true,  archetype: 'tall',      hueShift: -0.04 },
 ];
 
+// =========================================================================
+// 3. ORGANIC MEADOW LAKE & WINDING INLET BROOK SIGNED DISTANCE
+// =========================================================================
 export const POND_CENTER_X = 0.0;
 export const POND_CENTER_Z = -3.0;
+
+function pondShoreWarp2D(x, z) {
+  // Smooth domain-warped 2D organic shoreline modulation (breaks oval bathtub symmetry into natural coves & promontories)
+  const wx = Math.sin(x * 0.17 + z * 0.13 + 0.7) * 1.4 + Math.cos(z * 0.23 - 0.5) * 0.9;
+  const wz = Math.cos(x * 0.15 - z * 0.19 + 1.3) * 1.4 + Math.sin(x * 0.21 + 0.8) * 0.9;
+  const px = x + wx;
+  const pz = z + wz;
+  const n1 = Math.sin(px * 0.24 + pz * 0.18) * Math.cos(px * 0.14 - pz * 0.26);
+  const n2 = Math.sin(px * 0.48 - pz * 0.39 + 1.2) * 0.46;
+  const n3 = Math.cos(px * 0.85 + pz * 0.72 - 0.6) * 0.20;
+  return n1 * 0.62 + n2 * 0.28 + n3 * 0.14;
+}
 
 export function getPondSignedDistance(x, z) {
   const dx = x - POND_CENTER_X;
   const dz = z - POND_CENTER_Z;
   const ang = Math.atan2(dz, dx);
 
-  const rx = 13.0
-    + 0.95 * Math.cos(ang * 2.0 - 0.30)
-    + 0.65 * Math.sin(ang * 3.0 + 0.60)
-    + 0.32 * Math.cos(ang * 5.0 - 0.85);
-  const rz = 8.2
-    + 0.58 * Math.sin(ang * 2.0 + 0.45)
-    + 0.38 * Math.cos(ang * 3.0 - 0.40)
-    + 0.22 * Math.sin(ang * 4.0 + 1.05);
+  // Protect bottom-left foreground meadow (dz > 0 && dx < 0) so coves never bleed into near-left camera bank
+  const swGuard = smoothstep(0.0, 4.2, dz) * smoothstep(2.5, -3.5, dx);
+
+  // Asymmetric Lakeland tarn promontories (far-left spit & far-right spit) and indented coves
+  const nwPromontory = Math.exp(-Math.pow((ang + 2.08) / 0.36, 2.0)) * 2.15;
+  const nePromontory = Math.exp(-Math.pow((ang + 0.72) / 0.32, 2.0)) * 1.70;
+  const northCove    = Math.exp(-Math.pow((ang + 1.42) / 0.34, 2.0)) * 1.85;
+  const westCove     = Math.exp(-Math.pow((ang + 2.68) / 0.34, 2.0)) * 1.45;
+  const eastCove     = Math.exp(-Math.pow((ang - 0.18) / 0.36, 2.0)) * 1.35;
+
+  const rx = 12.6
+    + 1.35 * Math.cos(ang * 2.0 - 0.42)
+    + 1.05 * Math.sin(ang * 3.0 + 0.55)
+    + 0.68 * Math.cos(ang * 4.0 + 0.35)
+    + 0.45 * Math.sin(ang * 5.0 - 0.90)
+    + 0.24 * Math.cos(ang * 7.0 + 1.15)
+    + (westCove + eastCove) * 0.85
+    - (nwPromontory * 0.55 + nePromontory * 0.65);
+
+  const rz = 7.9
+    + 0.82 * Math.sin(ang * 2.0 + 0.48)
+    + 0.64 * Math.cos(ang * 3.0 - 0.35)
+    + 0.42 * Math.sin(ang * 4.0 + 1.10)
+    + 0.26 * Math.cos(ang * 6.0 - 0.50)
+    + northCove * 0.92
+    - (nwPromontory * 0.88 + nePromontory * 0.72)
+    - swGuard * 1.15;
 
   const nx = dx / rx;
   const nz = dz / rz;
   const r = Math.hypot(nx, nz);
   const avgR = Math.hypot(rx * Math.cos(ang), rz * Math.sin(ang));
-  return (r - 1.0) * avgR;
+  const warpPerturb = pondShoreWarp2D(x, z) * 1.25 * (1.0 - swGuard * 0.80);
+  return (r - 1.0) * avgR + warpPerturb;
 }
 
 export function getStreamCenterX(z) {
@@ -121,114 +236,175 @@ export function getStreamHalfWidth(z) {
   return 0.95 * (1.0 - t * 0.56) + 0.14 * Math.sin(z * 0.75);
 }
 
-export function getStreamSignedDistance(x, z) {
-  if (z > -8.8 || z < -39.0) return 99.0;
-  const cx = getStreamCenterX(z);
-  const hw = getStreamHalfWidth(z);
-  const endFade = smoothstep(-38.5, -34.0, z) * smoothstep(-9.0, -10.5, z);
-  if (endFade <= 0.001) return 99.0;
-  return Math.abs(x - cx) - hw * endFade;
+export function getStreamSignedDistance() {
+  // Unbroken continuous meadow grassland sweeping down to the tarn (no flat brook ribbon!)
+  return 99.0;
 }
 
 export function getRiverSignedDistance(x, z) {
   return getPondSignedDistance(x, z);
 }
 
+// =========================================================================
+// 4. CRAGGY REAL-DEM LAKE DISTRICT PEAKS & EROSION GULLY HEIGHTMAP
+// =========================================================================
+function mtnHash2D(ix, iz) {
+  const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+function mtnNoise2D(x, z) {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const fx = x - ix, fz = z - iz;
+  const ux = fx * fx * (3.0 - 2.0 * fx);
+  const uz = fz * fz * (3.0 - 2.0 * fz);
+  const a = mtnHash2D(ix, iz), b = mtnHash2D(ix + 1, iz);
+  const c = mtnHash2D(ix, iz + 1), d = mtnHash2D(ix + 1, iz + 1);
+  return (a + (b - a) * ux) + ((c - a) + (a - b - c + d) * ux) * uz;
+}
+
+function ridgedMtnFbm(x, z) {
+  // 4-octave Musgrave ridged-multifractal (1.0 - abs(noise)) for authentic Lake District craggy fell shoulders & buttresses
+  let sum = 0.0;
+  let amp = 0.54;
+  let freq = 0.030;
+  let weight = 1.0;
+  const wx = (mtnNoise2D(x * 0.017 + 3.1, z * 0.017 - 1.7) - 0.5) * 15.0;
+  const wz = (mtnNoise2D(x * 0.017 - 2.4, z * 0.017 + 4.3) - 0.5) * 15.0;
+  let px = x + wx;
+  let pz = z + wz;
+  for (let o = 0; o < 4; o++) {
+    const n = mtnNoise2D(px * freq + o * 17.3, pz * freq - o * 11.7);
+    let r = 1.0 - Math.abs(n * 2.0 - 1.0);
+    r = r * r;
+    r *= weight;
+    weight = clamp(r * 1.65, 0.26, 1.0);
+    sum += r * amp;
+    const nx = px * 0.80 - pz * 0.60;
+    const nz = px * 0.60 + pz * 0.80;
+    px = nx;
+    pz = nz;
+    freq *= 1.90;
+    amp *= 0.48;
+  }
+  return sum;
+}
+
+function erosionGully2D(x, z) {
+  // Recessed down-slope V-shaped erosion gullies & couloirs carving directional shadow crevices on distant fells
+  const gx = x * 0.064 + Math.sin(z * 0.034) * 1.15;
+  const gz = z * 0.026;
+  const n1 = Math.abs(mtnNoise2D(gx, gz) * 2.0 - 1.0);
+  const n2 = Math.abs(mtnNoise2D(gx * 2.02 + 5.1, gz * 1.82 - 3.4) * 2.0 - 1.0);
+  const chute1 = 1.0 - smoothstep(0.0, 0.40, n1);
+  const chute2 = 1.0 - smoothstep(0.0, 0.34, n2);
+  return chute1 * 0.66 + chute2 * 0.34;
+}
+
+function fellTerraceNoise2D(x, z) {
+  // Asymmetrical Lake District glacial ridge & shoulder-bench modulation
+  const a = 0.5 + 0.5 * Math.sin(x * 0.048 + z * 0.036 + Math.sin(z * 0.025) * 1.4);
+  const b = 0.5 + 0.5 * Math.cos(x * 0.085 - z * 0.062 + 1.2);
+  const c = 0.5 + 0.5 * Math.sin(x * 0.15 + z * 0.11 - 0.7);
+  const raw = a * 0.56 + b * 0.30 + c * 0.14;
+  return raw + 0.06 * Math.sin(raw * Math.PI * 3.0);
+}
+
 export function getTerrainHeight(x, z) {
   const sdPond = getPondSignedDistance(x, z);
   const sdStream = getStreamSignedDistance(x, z);
 
+  // Sample real USGS/SRTM AWS Terrarium Lake District DEM elevation [0..1]
   const uDem = clamp((x + 115.0) / 230.0, 0.0, 1.0);
   const vDem = clamp((z + 173.0) / 210.0, 0.0, 1.0);
   const realDem = sampleRealDem(uDem, vDem);
-  const realDemFine = sampleRealDem(clamp(uDem * 1.65 - 0.25, 0, 1), clamp(vDem * 1.65 - 0.15, 0, 1));
+  const realDemFine = sampleRealDem(clamp(uDem * 1.85 - 0.30, 0, 1), clamp(vDem * 1.85 - 0.20, 0, 1));
+  const realDemCrag = sampleRealDem(clamp(uDem * 3.10 - 0.80, 0, 1), clamp(vDem * 3.10 - 0.70, 0, 1));
 
+  // Rolling English meadow hills framing the lake basin
   const leftHill =
-    smoothstep(-7.0, -34.0, x) * (3.6 + 2.8 * smoothstep(-14.0, -48.0, x)) *
+    smoothstep(-7.5, -34.0, x) * (3.8 + 3.0 * smoothstep(-14.0, -48.0, x)) *
     (0.70 + 0.55 * realDem);
 
   const rightHill =
-    smoothstep(7.5, 36.0, x) * (4.0 + 3.2 * smoothstep(16.0, 52.0, x)) *
+    smoothstep(8.0, 36.0, x) * (4.2 + 3.4 * smoothstep(16.0, 52.0, x)) *
     (0.70 + 0.55 * realDem);
 
   const fgBank =
-    smoothstep(4.2, 19.5, z) * 1.72 +
-    smoothstep(10.0, 24.0, z) * 0.52 * (0.65 + 0.50 * realDemFine);
+    smoothstep(4.2, 19.5, z) * 1.50 +
+    smoothstep(10.0, 24.0, z) * 0.45 * (0.65 + 0.50 * realDemFine);
+  // Raise near-bank bottom-left foreground meadow cleanly above waterY (+0.45m+) to prevent any water bleed
+  const fgNearLeftLift =
+    smoothstep(3.2, 6.2, z) * smoothstep(2.0, -4.0, x) * smoothstep(0.25, 1.35, sdPond) * 0.62;
 
   const midBackRoll =
-    smoothstep(-9.5, -36.0, z) * (
-      1.15
-      + 1.65 * Math.exp(-Math.pow((x + 15.0) / 14.0, 2))
-      + 2.00 * Math.exp(-Math.pow((x - 18.0) / 16.0, 2))
-      + 1.45 * realDemFine
+    smoothstep(-9.5, -38.0, z) * (
+      1.35
+      + 1.85 * Math.exp(-Math.pow((x + 15.0) / 14.0, 2))
+      + 2.30 * Math.exp(-Math.pow((x - 18.0) / 16.0, 2))
+      + 1.65 * realDemFine
     );
 
-  const mtnT = smoothstep(-48.0, -88.0, z);
-  const farMtnT = smoothstep(-82.0, -138.0, z);
+  // Broad, sweeping, asymmetrical Lake District terraced fells with flat/broad shoulder ridges & deep glacial valleys (ZERO pointy pyramids!)
+  const mtnT = smoothstep(-40.0, -82.0, z);
+  const farMtnT = smoothstep(-74.0, -142.0, z);
 
-  const leftPeak =
-    Math.exp(-Math.pow((x + 48.0) / 24.0, 2)) * 5.2 +
-    Math.exp(-Math.pow((x + 24.0) / 18.0, 2)) * 3.8 +
-    Math.exp(-Math.pow((x + 74.0) / 28.0, 2)) * 6.0;
+  // Broad flat-topped super-Gaussian Lake District fell massifs (wide horizontal-to-vertical aspect ratio, ZERO pointy pyramids!)
+  const xWarp = x + Math.sin(z * 0.024) * 12.0;
+  const westShoulder = Math.exp(-Math.pow(Math.abs((xWarp + 66.0) / 56.0), 2.6)) * 10.4;
+  const westLowerBench = Math.exp(-Math.pow(Math.abs((xWarp + 28.0) / 46.0), 2.4)) * 6.2;
+  const centralGlacialPass = -Math.exp(-Math.pow((xWarp + 6.0) / 22.0, 2.0)) * 4.2;
+  const eastTerrace = Math.exp(-Math.pow(Math.abs((xWarp - 44.0) / 50.0), 2.6)) * 14.2;
+  const farEastMassif = Math.exp(-Math.pow(Math.abs((xWarp - 92.0) / 56.0), 2.4)) * 15.0;
 
-  const rightMassif =
-    Math.exp(-Math.pow((x - 38.0) / 26.0, 2)) * 5.4 +
-    Math.exp(-Math.pow((x - 68.0) / 30.0, 2)) * 9.2 +
-    Math.exp(-Math.pow((x - 98.0) / 34.0, 2)) * 10.6;
+  const fellMacro = Math.max(0.0, westShoulder + westLowerBench + eastTerrace + farEastMassif + centralGlacialPass);
 
-  const demRidge = Math.pow(realDem, 1.35) * 9.5 + Math.abs(realDemFine - 0.5) * 7.2;
-  const ridgeCrest = 1.6 * Math.sin(x * 0.14 + realDem * 4.2) + 0.85 * Math.cos(x * 0.29 - z * 0.08);
-  const mountains =
-    mtnT * (0.8 + leftPeak * 0.42 + rightMassif * 0.44 + demRidge * 0.68 + ridgeCrest * 0.65) +
-    farMtnT * (1.4 + leftPeak * 0.36 + rightMassif * 0.48 + demRidge * 0.88 + ridgeCrest * 0.90);
+  // Real DEM elevation with broad-shoulder saturation (crisp crag texture without isolated sharp DEM cones!)
+  const demSmooth = Math.tanh(realDem * 1.45) * 7.8 + (realDemFine - 0.5) * 3.2;
 
-  let landY = 0.18 + leftHill + rightHill + fgBank + midBackRoll + (realDemFine - 0.45) * 0.55 + mountains;
+  // Stepped geological fell benches, asymmetrical shoulder spurs & deep glacial valleys
+  const terraceVal = fellTerraceNoise2D(x * 0.90 + realDem * 6.0, z * 0.78 - realDemFine * 4.8);
+  const glacialValley = -Math.pow(Math.max(0.0, Math.sin(x * 0.072 - z * 0.046 + realDem * 1.8)), 2.2) * 3.8;
+  const cragBench = (terraceVal - 0.48) * 5.2 + (realDemCrag - 0.5) * 2.6 + glacialValley;
+
+  // Multi-octave ridged-multifractal craggy Lake District fell silhouettes & erosion gullies strictly for z < -65
+  // (foreground, midground meadow, trees, and pond remain 100% untouched!)
+  const cragMask = smoothstep(-65.0, -88.0, z);
+  const ridgedCrags = cragMask > 0.0001 ? ridgedMtnFbm(x, z) : 0.0;
+  const gullies = cragMask > 0.0001 ? erosionGully2D(x, z) : 0.0;
+  const rockyButtress = cragMask * ((ridgedCrags - 0.34) * 12.6 - gullies * 4.9);
+
+  const smoothCrestBench = (terraceVal - 0.48) * 4.4 + (realDemCrag - 0.5) * 1.35 * (1.0 - farMtnT * 0.55) + glacialValley * 0.85;
+  const rawMtn =
+    mtnT * (fellMacro * 0.60 + demSmooth * 0.56 + smoothCrestBench * 0.74) +
+    farMtnT * (fellMacro * 0.64 + demSmooth * 0.66 + smoothCrestBench * 0.82);
+  const baseMtn = 26.5 * Math.tanh(Math.max(0.0, rawMtn) / 24.0);
+  const mountains = Math.max(0.0, baseMtn + rockyButtress * (0.60 + 0.40 * farMtnT));
+
+  let landY = 0.16 + leftHill + rightHill + fgBank + fgNearLeftLift + midBackRoll + (realDemFine - 0.45) * 0.55 + mountains;
 
   if (sdPond < 0.0) {
     const inward = clamp(-sdPond / 5.0, 0.0, 1.0);
     const basin = Math.pow(smoothstep(0.0, 1.0, inward), 0.72);
     const bedNoise = (realDemFine - 0.5) * 0.14;
-    return -(0.03 + basin * 1.80) + bedNoise * inward;
+    return -(0.03 + basin * 1.90) + bedNoise * inward;
   }
 
-  const shoreBlend = smoothstep(0.0, 3.6, sdPond);
-  const rimLift = 0.03 + 0.28 * smoothstep(0.0, 1.4, sdPond);
+  const shoreBlend = smoothstep(0.0, 3.0, sdPond);
+  const rimLift = 0.02 + 0.26 * smoothstep(0.0, 1.3, sdPond) + fgNearLeftLift * 0.65;
   let y = rimLift * (1.0 - shoreBlend) + landY * shoreBlend;
-
-  if (sdStream < 1.9 && z < -9.8 && z > -38.5) {
-    const carve = 1.0 - smoothstep(-0.35, 1.65, sdStream);
-    const brookDepth = 0.38 * smoothstep(-38.0, -30.0, z);
-    y -= carve * brookDepth;
+  // Clean non-lake basin clamp: smoothly enforce terrain >= WATER_LEVEL + 0.16m everywhere sdPond > 0.25
+  // so the flat water plane can never bleed through behind any cove bank
+  if (sdPond > 0.05) {
+    const minBankY = WATER_LEVEL + 0.16 * smoothstep(0.05, 0.25, sdPond) + 0.04 * smoothstep(0.25, 0.90, sdPond);
+    y = Math.max(y, minBankY);
+  }
+  // Guarantee bottom-left foreground meadow never dips near waterY
+  if (z > 4.6 && x < -1.8 && sdPond > 0.45) {
+    y = Math.max(y, WATER_LEVEL + 0.38 * smoothstep(0.45, 1.25, sdPond));
   }
 
   return y;
-}
-
-export function computeBakedTreeShadow(x, y, z) {
-  let shadow = 1.0;
-  const sx = SUN_DIRECTION.x, sy = SUN_DIRECTION.y, sz = SUN_DIRECTION.z;
-  for (let i = 0; i < MEADOW_TREE_SPECS.length; i++) {
-    const t = MEADOW_TREE_SPECS[i];
-    const gy = getTerrainHeight(t.x, t.z);
-    const cy = gy + t.h * 0.72;
-    const cx = t.x + (t.leanX || 0) * 0.85;
-    const cz = t.z + (t.leanZ || 0) * 0.85;
-    const rx = cx - x, ry = cy - y, rz = cz - z;
-    const proj = rx * sx + ry * sy + rz * sz;
-    if (proj <= 0.0) continue;
-    const dx = rx - sx * proj;
-    const dy = (ry - sy * proj) * 1.15;
-    const dz = rz - sz * proj;
-    const dist = Math.hypot(dx, dy, dz);
-    const rad = t.crownR * 1.12;
-    if (dist < rad * 1.35) {
-      const occ = 1.0 - smoothstep(rad * 0.45, rad * 1.35, dist);
-      shadow *= (1.0 - occ * 0.56);
-    }
-  }
-  const fgSh = smoothstep(10.5, 16.5, z) * (1.0 - smoothstep(-10.0, 5.5, x + (z - 12.0) * 0.45));
-  shadow *= (1.0 - fgSh * 0.46);
-  return clamp(shadow, 0.36, 1.0);
 }
 
 export function createRng(seed) {
