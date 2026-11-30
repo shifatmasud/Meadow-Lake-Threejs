@@ -206,13 +206,23 @@ function createDenseGrassTuftTexture(isMobile = false) {
     ctx.fill();
   }
 
-  // Layer 1: 48 dense dark cool basal thatch & crisscrossing under-blades (fills lower 75% with zero gaps)
-  for (let i = 0; i < 48; i++) {
-    const u = (i + rng() * 0.8) / 48;
-    const bx = 20 + u * (vSize - 40);
-    const h = 145 + rng() * 205;
+  // Layer 0: Rich low basal thatch mat (bottom ~22%) so widened silhouettes stay dense & grounded with zero sparse base gaps
+  for (let i = 0; i < 24; i++) {
+    const u = (i + 0.1 + rng() * 0.8) / 24;
+    const bx = 14 + u * (vSize - 28);
+    const h = 95 + rng() * 115;
+    const lean = (u - 0.5) * 65 + (rng() - 0.5) * 85;
+    const baseW = 24 + rng() * 16;
+    drawBlade(bx, h, lean, baseW, (rng() - 0.6) * 1.1, 0.99);
+  }
+
+  // Layer 1: 60 dense dark cool basal thatch & crisscrossing under-blades (fills lower 75% with zero gaps)
+  for (let i = 0; i < 60; i++) {
+    const u = (i + rng() * 0.8) / 60;
+    const bx = 16 + u * (vSize - 32);
+    const h = 155 + rng() * 215;
     const lean = (u - 0.5) * 95 + (rng() - 0.5) * 105;
-    const baseW = 16 + rng() * 13;
+    const baseW = 19 + rng() * 14;
     drawBlade(bx, h, lean, baseW, (rng() - 0.5) * 1.4, 0.98);
   }
 
@@ -296,8 +306,8 @@ function createDenseGrassTuftTexture(isMobile = false) {
 // 4. REAL-DATA GRASS & FLORA SHADER (SELF-SHADOW AO + HONEY-AMBER SSS + CLOUD SHADOWS)
 // =========================================================================
 function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUniforms, cacheTag, opts = {}) {
-  const { hScale = 0.34, hazeStart = 56.0, hazeEnd = 165.0, hazeMax = 0.66, petalShading = false, fadeFarDist = false, meadowMacroField = false, taperFarHill = false, topDownSplay = false, isMobile = false } = opts;
-  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v24-${cacheTag}-${isMobile ? 'm' : 'd'}`;
+  const { hScale = 0.34, hazeStart = 56.0, hazeEnd = 165.0, hazeMax = 0.66, petalShading = false, fadeFarDist = false, meadowMacroField = false, taperFarHill = false, topDownSplay = false, grazingFix = false, camFaceNormal = false, mobileDistComp = false, isMobile = false } = opts;
+  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v26-${cacheTag}-${isMobile ? 'm' : 'd'}`;
   const hazeColor = new THREE.Color('#b8d8f0');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -322,15 +332,38 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
         vPetalFade = ${fadeFarDist ? '(1.0 - smoothstep(16.0, 34.0, camInstDist)) * smoothstep(5.4, 6.8, camInstDist)' : '1.0'};
         vOakAO = ${petalShading ? '1.0' : 'getOakTrunkContactAO(instOrigin)'};
         vCloudShadow = getVolumetricCloudShadow(instOrigin);
+        ${grazingFix ? `vec3 viewDirInst = normalize(cameraPosition - instOrigin);
+        float topDownAmt = smoothstep(0.32, 0.82, abs(viewDirInst.y));
+        vec3 worldCardNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+        float edgeDot = abs(dot(worldCardNorm, viewDirInst));
+        float edgeFactor = (1.0 - smoothstep(0.06, 0.54, edgeDot)) * (1.0 - topDownAmt * 0.35);
+        float upperMask = smoothstep(0.0, 0.85, vFolH);
+        if (edgeFactor > 0.001 && upperMask > 0.001) {
+          vec3 viewHoriz = length(viewDirInst.xz) > 0.001 ? normalize(vec3(viewDirInst.x, 0.0, viewDirInst.z)) : vec3(0.0, 0.0, 1.0);
+          vec3 camRightW = vec3(viewHoriz.z, 0.0, -viewHoriz.x);
+          vec3 localCamRight = transpose(mat3(instanceMatrix)) * camRightW;
+          localCamRight.y = 0.0;
+          float lcrLen = length(localCamRight);
+          if (lcrLen > 0.0001) {
+            localCamRight /= lcrLen;
+            vec3 localCardTan = normalize(vec3(objectNormal.z, 0.0, -objectNormal.x));
+            if (dot(localCardTan, localCamRight) < 0.0) localCamRight = -localCamRight;
+            float cardSide = (uv.x - 0.5) * 2.0;
+            transformed.xz += localCamRight.xz * (cardSide * 0.44 * edgeFactor * upperMask);
+          }
+        }` : ''}
         ${topDownSplay ? `vec3 toCam = normalize(cameraPosition - instOrigin);
-        float topDown = smoothstep(0.32, 0.82, toCam.y);
+        float topDown = smoothstep(0.32, 0.82, abs(toCam.y));
         if (topDown > 0.001 && vFolH > 0.1) {
           float rLen = length(transformed.xz);
           vec2 rDir = rLen > 0.001 ? transformed.xz / rLen : vec2(0.0, 1.0);
           float splayMask = smoothstep(0.10, 0.95, vFolH) * topDown;
-          transformed.xz += rDir * (0.28 * splayMask);
+          transformed.xz += rDir * (0.34 * splayMask);
           transformed.y *= mix(1.0, 0.78, splayMask * 0.65);
         }` : ''}
+        ${mobileDistComp ? `float distComp = 1.0 + 0.18 * smoothstep(12.0, 44.0, camInstDist);
+        transformed.xz *= distComp;
+        transformed.y *= mix(1.0, distComp, 0.55);` : ''}
         ${fadeFarDist ? 'transformed *= vPetalFade;' : ''}
         ${taperFarHill ? 'float instJit = (mfHash(instOrigin.xz * 0.73 + vec2(11.3, -7.1)) - 0.5) * 14.0; float contourWave = (mfNoise(instOrigin.xz * 0.045) - 0.5) * 9.0; float hillTaper = 1.0 - smoothstep(52.0, 70.0, -instOrigin.z + instJit + contourWave); vHillTaper = hillTaper; if (hillTaper < 0.025) { transformed = vec3(0.0); } else { transformed.y *= hillTaper; transformed.xz *= mix(0.15, 1.0, sqrt(hillTaper)); }' : 'vHillTaper = 1.0;'}
         float gustWave = sin(uTime * 1.45 + dot(instOrigin.xz, vec2(0.22, 0.16))) * 0.65
@@ -344,7 +377,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
       .replace('#include <worldpos_vertex>', /* glsl */ `
         #include <worldpos_vertex>
         vFolWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
-        vFolWorldNorm = ${petalShading ? 'normalize(mix(vec3(0.0, 1.0, 0.0), normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal), 0.86))' : 'vec3(0.0, 1.0, 0.0)'};
+        vFolWorldNorm = ${camFaceNormal ? 'normalize(cameraPosition - vFolWorldPos)' : (petalShading ? 'normalize(mix(vec3(0.0, 1.0, 0.0), normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal), 0.86))' : (grazingFix ? 'normalize(mix(normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal), vec3(0.0, 1.0, 0.0), 0.84))' : 'vec3(0.0, 1.0, 0.0)'))};
         ${meadowMacroField ? `{
           // Enriched 8m-25m world-space FBM pasture patching (golden-straw swells, olive-sage drifts, emerald clover hollows)
           vec2 mWarp = vec2(
@@ -394,12 +427,12 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
         ${petalShading ? '#ifdef USE_MAP\n        vec4 sampledDiffuseColor = texture2D( map, vMapUv, -0.45 );\n        diffuseColor *= sampledDiffuseColor;\n        #endif' : '#include <map_fragment>'}
         ${fadeFarDist ? 'diffuseColor.a *= smoothstep(0.04, 0.30, vPetalFade);' : ''}
       `)
-      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>\nnormal = normalize( ( viewMatrix * vec4( ${petalShading ? 'vFolWorldNorm' : 'vec3(0.0, 1.0, 0.0)'}, 0.0 ) ).xyz );`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>\n${camFaceNormal ? 'vec3 camFaceN = normalize(cameraPosition - vFolWorldPos);\nnormal = normalize((viewMatrix * vec4(camFaceN, 0.0)).xyz);' : `normal = normalize( ( viewMatrix * vec4( ${petalShading || grazingFix ? 'vFolWorldNorm' : 'vec3(0.0, 1.0, 0.0)'}, 0.0 ) ).xyz );`}`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `
         #include <emissivemap_fragment>
         ${petalShading ? '#ifdef USE_MAP\n        if (vMapUv.x < 0.085 && vMapUv.y < 0.085) { diffuseColor.rgb = vec3(0.13, 0.26, 0.085); }\n        #endif' : ''}
         vec3 fV = normalize(cameraPosition - vFolWorldPos);
-        vec3 fN = normalize(vFolWorldNorm);
+        vec3 fN = ${camFaceNormal ? 'camFaceN' : 'normalize(vFolWorldNorm)'};
         // Real photographic vertical petal/blade shading + seamless hillslope albedo merge as Tier-2 tufts taper to 0 height
         float farTuftLift = ${petalShading ? '0.0' : 'max(smoothstep(48.0, 66.0, -vFolWorldPos.z), 1.0 - smoothstep(0.10, 0.85, vHillTaper))'};
         float selfAO = mix(${petalShading ? '0.54, 1.12' : '0.82, 1.20'}, smoothstep(0.0, ${petalShading ? '0.72' : '0.62'}, vFolH));
@@ -409,6 +442,14 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
         float cSh = vCloudShadow;
         ${petalShading ? 'float pLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); diffuseColor.rgb = mix(vec3(pLuma), diffuseColor.rgb, 0.83);' : ''}
         diffuseColor.rgb *= selfAO * rootCoolTint * mix(vec3(0.84, 0.90, 0.96), vec3(1.0), cSh) * vMacroTint;
+        ${petalShading ? '' : `{
+          // Seamless root-to-terrain grounding: bottom 25-30% melts into local meadow turf with subtle basal AO
+          float rootGroundMask = (1.0 - smoothstep(0.0, 0.30, vFolH)) * (1.0 - farTuftLift);
+          float basalAO = mix(0.78, 1.0, smoothstep(0.0, 0.28, vFolH));
+          vec3 localGroundCol = mix(vec3(0.052, 0.104, 0.022), vec3(0.082, 0.142, 0.030), smoothstep(0.0, 0.30, vFolH))
+            * mix(vec3(0.84, 0.90, 0.96), vec3(1.0), cSh) * vMacroTint;
+          diffuseColor.rgb = mix(diffuseColor.rgb, localGroundCol, rootGroundMask * 0.56) * mix(1.0, basalAO, 1.0 - farTuftLift);
+        }`}
         ${petalShading ? '' : `if (farTuftLift > 0.005) {
           // Match tapering Tier-2 grass tufts tightly to underlying sunlit Lake District pasture albedo (zero horizontal cutoff line!)
           vec3 hillMatch = mix(vec3(0.078, 0.124, 0.032), vec3(0.112, 0.144, 0.035), smoothstep(0.15, 0.80, vFolH));
@@ -428,7 +469,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
           float inCastShadowF = 1.0 - sunLitMask;
 
           vec3 fV2 = normalize(cameraPosition - vFolWorldPos);
-          vec3 fN2 = normalize(vFolWorldNorm);
+          vec3 fN2 = ${camFaceNormal ? 'camFaceN' : 'normalize(vFolWorldNorm)'};
           float cSh2 = vCloudShadow;
           float sunDot2 = clamp(dot(fN2, uSunDir), 0.0, 1.0);
           float wrapL2 = max(dot(fN2, uSunDir) * 0.65 + 0.35, 0.0);
@@ -583,7 +624,9 @@ function buildDenseTuftClusterGeo(widthScale = 1.0) {
       ox - tx * hw0, y0, oz - tz * hw0,
       ox + tx * hw0, y0, oz + tz * hw0
     );
-    normals.push(0, 1, 0, 0, 1, 0);
+    const cnLen = Math.hypot(nx * 0.96, 0.28, nz * 0.96);
+    const cnx = (nx * 0.96) / cnLen, cny = 0.28 / cnLen, cnz = (nz * 0.96) / cnLen;
+    normals.push(cnx, cny, cnz, cnx, cny, cnz);
     uvs.push(0, 0, 1, 0);
 
     // Row 1: mid-height outward flare (v = 0.52)
@@ -594,7 +637,7 @@ function buildDenseTuftClusterGeo(widthScale = 1.0) {
       o1x - tx * hw1, y1, o1z - tz * hw1,
       o1x + tx * hw1, y1, o1z + tz * hw1
     );
-    normals.push(0, 1, 0, 0, 1, 0);
+    normals.push(cnx, cny, cnz, cnx, cny, cnz);
     uvs.push(0, 0.52, 1, 0.52);
 
     // Row 2: top arching edge (v = 1.0)
@@ -605,7 +648,7 @@ function buildDenseTuftClusterGeo(widthScale = 1.0) {
       o2x - tx * hw2, y2, o2z - tz * hw2,
       o2x + tx * hw2, y2, o2z + tz * hw2
     );
-    normals.push(0, 1, 0, 0, 1, 0);
+    normals.push(cnx, cny, cnz, cnx, cny, cnz);
     uvs.push(0, 1, 1, 1);
 
     // 2 quads = 4 triangles per card
@@ -827,6 +870,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     hazeEnd: 180.0,
     hazeMax: 0.52,
     meadowMacroField: true,
+    camFaceNormal: true,
     isMobile: isMobileDev,
   });
 
@@ -888,7 +932,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
   // --- B. TIER-2 ULTRA-DENSE 8-TRI BOTANICAL GRASS TUFT CARDS (13,000 x 8 = 104,000 tris desktop / 9,200 x 8 = 73,600 tris mobile, 1 draw call!) ---
   const tuftTex = createDenseGrassTuftTexture(isMobileDev);
-  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.12 : 1.0);
+  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.32 : 1.0);
   const tuftMat = new THREE.MeshStandardMaterial({
     map: tuftTex,
     alphaTest: 0.36,
@@ -904,6 +948,9 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     meadowMacroField: true,
     taperFarHill: true,
     topDownSplay: true,
+    grazingFix: true,
+    camFaceNormal: true,
+    mobileDistComp: isMobileDev,
     isMobile: isMobileDev,
   });
 
@@ -923,19 +970,19 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     return true;
   }
 
-  const TARGET_TUFTS = isMobileDev ? 2200 : 8500;
+  const TARGET_TUFTS = isMobileDev ? 2800 : 8500;
   const hillGrassSpots = [];
 
   // Pass 1: Isotropic 2D R2 quasirandom (plastic-constant) low-discrepancy scatter carpeting
   // foreground, lakeside banks, left/right rolling hills, and ALL green hills behind the oaks up to z = -66 with ZERO row striping!
   const R2_A1 = 0.7548776662466927;
   const R2_A2 = 0.5698402909980532;
-  const totalSamples = isMobileDev ? 9500 : 22500;
+  const totalSamples = isMobileDev ? 11500 : 22500;
   for (let n = 1; n <= totalSamples && hillGrassSpots.length < TARGET_TUFTS; n++) {
     const uNorm = (0.5 + R2_A1 * n) % 1.0;
     const vNorm = (0.5 + R2_A2 * n) % 1.0;
-    const zBase = 17.5 - Math.pow(vNorm, 1.02) * 83.5;
-    const xHalf = 28.0 + Math.max(0.0, -zBase) * 0.85;
+    const zBase = 17.5 - Math.pow(vNorm, isMobileDev ? 1.26 : 1.02) * 83.5;
+    const xHalf = (isMobileDev ? 22.0 : 28.0) + Math.max(0.0, -zBase) * (isMobileDev ? 0.68 : 0.85);
     const x = -xHalf + uNorm * xHalf * 2.0 + (rng() - 0.5) * 0.65;
     const z = zBase + (rng() - 0.5) * 0.65;
     if (z < -66.0 || z > 18.0) continue;
@@ -954,11 +1001,11 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
   // Pass 2: Extra overlapping density across rolling hills behind oaks & lakeside banks (to z = -66)
   let safety = 0;
-  const maxSafety = isMobileDev ? 20000 : 55000;
+  const maxSafety = isMobileDev ? 24000 : 55000;
   while (hillGrassSpots.length < TARGET_TUFTS && safety < maxSafety) {
     safety++;
-    const z = 16.0 - Math.pow(rng(), 0.94) * 82.0;
-    const xSpan = 28.0 + Math.max(0.0, -z) * 0.82;
+    const z = 16.0 - Math.pow(rng(), isMobileDev ? 1.22 : 0.94) * 82.0;
+    const xSpan = (isMobileDev ? 22.0 : 28.0) + Math.max(0.0, -z) * (isMobileDev ? 0.66 : 0.82);
     const x = (rng() - 0.5) * 2.0 * xSpan;
     if (z < -66.0 || z > 17.5) continue;
     if (getPondSignedDistance(x, z) < 0.18) continue;
