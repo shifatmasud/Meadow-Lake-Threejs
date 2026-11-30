@@ -11,16 +11,19 @@ import {
 // =========================================================================
 // 1. REAL-DATA 1024x1024 AIRY ENGLISH OAK LEAF SPRIG TEXTURE (15-25% SKY GAPS)
 // =========================================================================
-function createMeadowCanopyTexture() {
-  const size = 1024;
+function createMeadowCanopyTexture(isMobile = false) {
+  const size = isMobile ? 512 : 1024;
+  const vSize = 1024;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.scale(size / vSize, size / vSize);
 
   const rng = createRng(74221);
-  const half = size * 0.5;
+  const half = vSize * 0.5;
 
   // Fine dark woody tertiary twigs radiating through airy leaf gaps
   ctx.lineCap = 'round';
@@ -117,6 +120,8 @@ function createMeadowCanopyTexture() {
     }
   }
 
+  ctx.restore();
+
   // Bleed-fill transparent alpha=0 pixels with dark olive #2b441c (43, 68, 28) via DataTexture
   // so Canvas2D premultiplication never zeroes RGB and mipmapping never produces white alpha halos
   const imgData = ctx.getImageData(0, 0, size, size);
@@ -134,10 +139,11 @@ function createMeadowCanopyTexture() {
       d[i + 2] = Math.round(28 + (d[i + 2] - 28) * k);
     }
   }
+  c.width = 0; c.height = 0;
   const tex = new THREE.DataTexture(d, size, size, THREE.RGBAFormat);
   tex.flipY = true;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = isMobile ? 1 : 4;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -307,6 +313,7 @@ function pushOrganicSplineLimb(positions, normals, uvs, localYs, indices, ctrlPt
 // 4. MATURE DECIDUOUS OAKS (ASYMMETRIC LOBES + WEATHERED GREY-BROWN BARK)
 // =========================================================================
 export function createMeadowTrees(sunDir) {
+  const isMobileTree = (typeof window !== 'undefined') && (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520);
   const group = new THREE.Group();
   group.matrixAutoUpdate = false;
   group.updateMatrix();
@@ -681,7 +688,7 @@ export function createMeadowTrees(sunDir) {
   trunkMesh.updateMatrix();
   group.add(trunkMesh);
 
-  const leafTex = createMeadowCanopyTexture();
+  const leafTex = createMeadowCanopyTexture(isMobileTree);
   const clusterGeo = build3DLeafClusterGeo();
   const canopyMat = new THREE.MeshStandardMaterial({
     map: leafTex,
@@ -694,7 +701,7 @@ export function createMeadowTrees(sunDir) {
     side: THREE.DoubleSide,
   });
 
-  canopyMat.customProgramCacheKey = () => 'meadow-canopy-oak-v20';
+  canopyMat.customProgramCacheKey = () => `meadow-canopy-oak-v21-${isMobileTree ? 'm' : 'd'}`;
   canopyMat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uCloudTime = CLOUD_SHADOW_UNIFORMS.uTime;
@@ -729,10 +736,10 @@ export function createMeadowTrees(sunDir) {
       .replace('#include <map_fragment>', /* glsl */ `
         #ifdef USE_MAP
           vec4 sampledDiffuseColor = texture2D( map, vMapUv );
-          vec2 mDx = dFdx( vMapUv * 1024.0 );
+          ${isMobileTree ? '' : `vec2 mDx = dFdx( vMapUv * 1024.0 );
           vec2 mDy = dFdy( vMapUv * 1024.0 );
           float mipLevel = max( 0.0, 0.5 * log2( max( dot( mDx, mDx ), dot( mDy, mDy ) ) ) );
-          sampledDiffuseColor.a = clamp( sampledDiffuseColor.a * ( 1.0 + mipLevel * 0.13 ), 0.0, 1.0 );
+          sampledDiffuseColor.a = clamp( sampledDiffuseColor.a * ( 1.0 + mipLevel * 0.13 ), 0.0, 1.0 );`}
           // Distance-based near-camera dithered dissolve so no overhanging leaf card clips into any camera preset
           float camDistLeaf = length( cameraPosition - vCanWorldPos );
           float nearDissolve = smoothstep( 0.8, 2.4, camDistLeaf );
@@ -757,9 +764,9 @@ export function createMeadowTrees(sunDir) {
       `)
       .replace('#include <emissivemap_fragment>', /* glsl */ `
         #include <emissivemap_fragment>
-        vec3 photoMicro = texture2D(uRealLeavesDiff, vCanWorldPos.xz * 0.85 + vCanWorldPos.y * 0.45).rgb;
+        ${isMobileTree ? '' : `vec3 photoMicro = texture2D(uRealLeavesDiff, vCanWorldPos.xz * 0.85 + vCanWorldPos.y * 0.45).rgb;
         float photoLuma = dot(photoMicro, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb *= mix(0.86, 1.16, clamp(photoLuma * 1.35, 0.0, 1.0));
+        diffuseColor.rgb *= mix(0.86, 1.16, clamp(photoLuma * 1.35, 0.0, 1.0));`}
 
         float cSh = vCanCloudShadow;
         vec3 cV = normalize(cameraPosition - vCanWorldPos);
@@ -777,9 +784,11 @@ export function createMeadowTrees(sunDir) {
         diffuseColor.rgb *= vec3(1.16, 1.03, 0.62) * ao * mix(vec3(0.90, 0.93, 0.92), vec3(1.0), cSh);
 
         // Boosted backlit sunlit warm chartreuse leaf translucency + golden-olive rim glow
-        vec3 backlitSSS = pow(clamp(dot(cV, -uSunDir), 0.0, 1.0), 2.7) * vec3(0.60, 0.74, 0.14) * (0.56 + 0.44 * crownRadiusNorm);
+        float backDot = clamp(dot(cV, -uSunDir), 0.0, 1.0);
+        vec3 backlitSSS = ${isMobileTree ? '(backDot * backDot)' : 'pow(backDot, 2.7)'} * vec3(0.60, 0.74, 0.14) * (0.56 + 0.44 * crownRadiusNorm);
         float sunCrown = smoothstep(0.26, 0.86, wrapL) * smoothstep(-0.18, 0.72, vCanLocalPos.y);
-        float rimTrans = pow(1.0 - abs(dot(cN, cV)), 2.2) * smoothstep(0.25, 0.85, wrapL) * crownRadiusNorm;
+        float rimDot = 1.0 - abs(dot(cN, cV));
+        float rimTrans = ${isMobileTree ? '(rimDot * rimDot)' : 'pow(rimDot, 2.2)'} * smoothstep(0.25, 0.85, wrapL) * crownRadiusNorm;
         float groundBounce = smoothstep(0.30, -0.75, cN.y) * 0.32;
         totalEmissiveRadiance += diffuseColor.rgb * backlitSSS * (0.70 + 0.30 * ao) * 2.30 * cSh;
         totalEmissiveRadiance += diffuseColor.rgb * vec3(1.18, 1.16, 0.44) * (sunCrown * 0.36 + rimTrans * 0.24) * ao * cSh;

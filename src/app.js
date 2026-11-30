@@ -141,12 +141,12 @@ function initMeadowLakeScene() {
   const height = container.clientHeight || window.innerHeight || 720;
 
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
-  applyScanAnisotropy(renderer.capabilities.getMaxAnisotropy());
   const isMobileDev = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520;
+  applyScanAnisotropy(renderer.capabilities.getMaxAnisotropy(), isMobileDev);
   const getDpr = (w = container.clientWidth || window.innerWidth || 1280, h = container.clientHeight || window.innerHeight || 720) => {
     const raw = window.devicePixelRatio || 1;
     if (isMobileDev) {
-      const maxDprForBudget = Math.sqrt(245000 / Math.max(1, w * h));
+      const maxDprForBudget = Math.sqrt(210000 / Math.max(1, w * h));
       return Math.min(raw, 1.0, maxDprForBudget);
     }
     return Math.min(raw, 1.2);
@@ -155,7 +155,7 @@ function initMeadowLakeScene() {
   renderer.setPixelRatio(curDpr);
   renderer.setSize(width, height);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.04;
+  renderer.toneMappingExposure = isMobileDev ? 1.44 : 1.04;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = isMobileDev ? THREE.BasicShadowMap : THREE.PCFShadowMap;
@@ -194,7 +194,7 @@ function initMeadowLakeScene() {
   sunLight.position.copy(SUN_DIRECTION).multiplyScalar(78);
   sunLight.target.position.set(0.0, 0.0, -6.0);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(isMobileDev ? 1024 : 2048, isMobileDev ? 1024 : 2048);
+  sunLight.shadow.mapSize.set(isMobileDev ? 512 : 2048, isMobileDev ? 512 : 2048);
   sunLight.shadow.radius = 2.6;
   sunLight.shadow.bias = -0.00055;
   sunLight.shadow.normalBias = 0.055;
@@ -225,15 +225,15 @@ function initMeadowLakeScene() {
   renderer.shadowMap.needsUpdate = true;
 
   const rtW = Math.max(1, Math.round(width * curDpr)), rtH = Math.max(1, Math.round(height * curDpr));
-  const postRT = new THREE.WebGLRenderTarget(rtW, rtH, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: THREE.HalfFloatType });
+  let postRT = null, postScene = null, postCam = null, postMat = null;
   if (!isMobileDev) {
-    postRT.depthTexture = new THREE.DepthTexture(rtW, rtH);
-    postRT.depthTexture.type = THREE.UnsignedIntType;
-  }
-  const postScene = new THREE.Scene();
-  const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  postRT = new THREE.WebGLRenderTarget(rtW, rtH, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: THREE.HalfFloatType });
+  postRT.depthTexture = new THREE.DepthTexture(rtW, rtH);
+  postRT.depthTexture.type = THREE.UnsignedIntType;
+  postScene = new THREE.Scene();
+  postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
-  const postMat = new THREE.ShaderMaterial({
+  postMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     depthTest: false,
     depthWrite: false,
@@ -378,6 +378,7 @@ function initMeadowLakeScene() {
     `,
   });
   postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
+  }
 
   const audioEngine = createMeadowAudioEngine();
 
@@ -427,7 +428,7 @@ function initMeadowLakeScene() {
     const speed = Math.min(1.0, Math.hypot(dx, dy) * (isTouch ? 16.0 : 12.0));
     lastPtrX = hit.nx; lastPtrY = hit.ny;
     scrubWindBoost = Math.min(0.24, scrubWindBoost + speed * 0.10);
-    if (!isDraggingOrbit) { targetParallaxX = hit.nx * 0.12; targetParallaxY = hit.ny * 0.05; }
+    if (!isDraggingOrbit && !isMobileDev) { targetParallaxX = hit.nx * 0.12; targetParallaxY = hit.ny * 0.05; }
     audioEngine.updateScrub(speed);
 
     if (hit.x !== null) {
@@ -623,11 +624,19 @@ function initMeadowLakeScene() {
   });
   document.getElementById('inp-exp').addEventListener('input', (e) => {
     const v = parseFloat(e.target.value);
-    postMat.uniforms.uExposure.value = v;
+    if (postMat) postMat.uniforms.uExposure.value = v;
+    else renderer.toneMappingExposure = v;
     document.getElementById('val-exp').textContent = v.toFixed(2);
   });
 
   function renderWithPostFX() {
+    if (isMobileDev) {
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+      lastMainCalls = renderer.info.render.calls;
+      lastMainTris = renderer.info.render.triangles;
+      return;
+    }
     renderer.setRenderTarget(postRT);
     renderer.render(scene, camera);
     lastMainCalls = renderer.info.render.calls;
@@ -651,8 +660,8 @@ function initMeadowLakeScene() {
     sky.update(dt);
     const skyRefreshed = sky.renderBake ? sky.renderBake(renderer) : false;
     trees.update(now * 0.001);
-    controls.update();
-    if (!isDraggingOrbit) {
+    if (!orbitLocked) controls.update();
+    if (!isDraggingOrbit && !isMobileDev) {
       const nextPX = Math.abs(curParallaxX) > 0.0005 ? curParallaxX * 0.14 : 0.0;
       const nextPY = Math.abs(curParallaxY) > 0.0005 ? curParallaxY * 0.11 : 0.0;
       const dPX = nextPX - appliedParallaxX;
@@ -676,16 +685,18 @@ function initMeadowLakeScene() {
       const cw = container.clientWidth || window.innerWidth, ch = container.clientHeight || window.innerHeight;
       const baseDpr = getDpr(cw, ch);
       let nextScale = dprScale;
-      if (smoothDt > 0.028 && dprScale > 0.72) nextScale = Math.max(0.72, dprScale - 0.10);
+      if (smoothDt > 0.028 && dprScale > 0.70) nextScale = Math.max(0.70, dprScale - 0.10);
       else if (smoothDt < 0.019 && dprScale < 1.0) nextScale = Math.min(1.0, dprScale + 0.08);
       if (Math.abs(nextScale - dprScale) > 0.01) {
         dprScale = nextScale;
         curDpr = baseDpr * dprScale;
         renderer.setPixelRatio(curDpr);
         renderer.setSize(cw, ch, false);
-        const nW = Math.max(1, Math.round(cw * curDpr)), nH = Math.max(1, Math.round(ch * curDpr));
-        postRT.setSize(nW, nH);
-        postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
+        if (postRT) {
+          const nW = Math.max(1, Math.round(cw * curDpr)), nH = Math.max(1, Math.round(ch * curDpr));
+          postRT.setSize(nW, nH);
+          postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
+        }
         dprCooldown = 1.8;
       }
     }
@@ -700,9 +711,11 @@ function initMeadowLakeScene() {
     curDpr = getDpr(w, h) * dprScale;
     renderer.setPixelRatio(curDpr);
     renderer.setSize(w, h);
-    const nW = Math.max(1, Math.round(w * curDpr)), nH = Math.max(1, Math.round(h * curDpr));
-    postRT.setSize(nW, nH);
-    postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
+    if (postRT) {
+      const nW = Math.max(1, Math.round(w * curDpr)), nH = Math.max(1, Math.round(h * curDpr));
+      postRT.setSize(nW, nH);
+      postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
+    }
   });
 }
 

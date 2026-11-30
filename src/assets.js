@@ -123,7 +123,11 @@ export const REAL_SCANS = {
   realLeavesNor:   loadRealScanTex(REAL_SCAN_URIS.realLeavesNor, false, 2, 2),
 };
 
-export function applyScanAnisotropy(maxAniso) {
+export function applyScanAnisotropy(maxAniso, isMobile = false) {
+  if (isMobile) {
+    for (const tex of Object.values(REAL_SCANS)) tex.anisotropy = 1;
+    return;
+  }
   const barkAniso = Math.min(8, Math.max(1, maxAniso || 1));
   REAL_SCANS.barkDiff.anisotropy = barkAniso;
   REAL_SCANS.barkNor.anisotropy = barkAniso;
