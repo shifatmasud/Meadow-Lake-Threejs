@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { WATER_LEVEL, SUN_DIRECTION, clamp, getPondSignedDistance, getTerrainHeight } from './assets.js';
+import { WATER_LEVEL, SUN_DIRECTION, CLOUD_SHADOW_UNIFORMS, clamp, getPondSignedDistance, getTerrainHeight, applyScanAnisotropy } from './assets.js';
 import { createMeadowSkyDome, createMeadowTerrain, createMeadowPond } from './world.js';
 import { createMeadowTrees } from './trees.js';
 import { createMeadowFoliage } from './foliage.js';
 
 const CAMERA_PRESETS = {
-  reference: { label: '1:1 Reference', pos: [0.0, 3.65, 17.6],  target: [0.0, 4.10, -18.0] },
-  pondSkim:  { label: 'Pond Skim',     pos: [-1.2, 1.55, 10.6], target: [0.0, 2.20, -16.0] },
-  rainbow:   { label: 'Rainbow Arch',  pos: [0.0, 2.80, 15.5],  target: [0.0, 8.20, -20.0] },
-  overlook:  { label: 'Hill Overlook', pos: [-9.5, 8.80, 22.0], target: [0.0, 1.40, -10.0] },
+  vista:    { label: 'Peaceful Vista', pos: [-5.8, 3.35, 14.8],  target: [0.8, 2.25, -18.0] },
+  meadow:   { label: 'Meadow Walk',  pos: [-3.8, 1.35, 11.2],  target: [4.0, 2.20, -16.0] },
+  mirror:   { label: 'Lake Mirror',  pos: [8.8,  1.85,  8.6],  target: [-4.5, 2.60, -16.0] },
+  overlook: { label: 'Valley Ridge', pos: [-16.5, 7.60, 19.5], target: [1.5, 1.60, -12.0] },
 };
 
 function createMeadowAudioEngine() {
@@ -62,7 +62,7 @@ function createMeadowAudioEngine() {
 
       const windSrc = ctx.createBufferSource();
       windSrc.buffer = pinkBuf; windSrc.loop = true;
-      windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
+      const windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
       windGain = ctx.createGain(); windGain.gain.value = 0.22;
       windSrc.connect(windFilter); windFilter.connect(windGain); windGain.connect(masterGain);
       windSrc.start();
@@ -129,7 +129,7 @@ function createMeadowAudioEngine() {
   };
 }
 
-function initRainbowMeadowScene() {
+function initMeadowLakeScene() {
   const root = document.getElementById('root');
   if (!root) return;
 
@@ -141,8 +141,8 @@ function initRainbowMeadowScene() {
   const height = container.clientHeight || window.innerHeight || 720;
 
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+  applyScanAnisotropy(renderer.capabilities.getMaxAnisotropy());
   const isMobileDev = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520;
-  // Shade Device Lab Galaxy M02s hard pixel budget: <= 329,600 canvas pixels on mobile
   const getDpr = (w = container.clientWidth || window.innerWidth || 1280, h = container.clientHeight || window.innerHeight || 720) => {
     const raw = window.devicePixelRatio || 1;
     if (isMobileDev) {
@@ -164,14 +164,21 @@ function initRainbowMeadowScene() {
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog('#a4c2d8', 58, 225);
+  scene.fog = new THREE.Fog('#b2d4ee', 115, 340);
 
-  const camera = new THREE.PerspectiveCamera(49, width / height, 0.2, 320);
-  camera.position.set(...CAMERA_PRESETS.reference.pos);
-  camera.lookAt(...CAMERA_PRESETS.reference.target);
+  const getVistaFraming = (w, h) => {
+    const isPortrait = (w / Math.max(1, h)) < 0.75;
+    return isPortrait
+      ? { fov: 54, pos: [-5.1, 5.15, 16.0], target: [-0.65, -1.15, -18.5] }
+      : { fov: 44, pos: CAMERA_PRESETS.vista.pos, target: CAMERA_PRESETS.vista.target };
+  };
+  const initVista = getVistaFraming(width, height);
+  const camera = new THREE.PerspectiveCamera(initVista.fov, width / height, 0.2, 320);
+  camera.position.set(...initVista.pos);
+  camera.lookAt(...initVista.target);
 
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.target.set(...CAMERA_PRESETS.reference.target);
+  controls.target.set(...initVista.target);
   controls.enableDamping = true;
   controls.enabled = false;
   controls.dampingFactor = 0.06;
@@ -180,23 +187,24 @@ function initRainbowMeadowScene() {
   controls.maxDistance = 58;
   controls.update();
 
-  // Airy, sunlit meadow daylight rig (strong sky hemisphere fill so shadows stay luminous!)
-  scene.add(new THREE.HemisphereLight('#bfe4ff', '#7d923a', 1.62));
+  // Warm golden-afternoon key (#fff1d4) paired with cool open-sky shadow fill (#6b92c8) for luminous contrast
+  scene.add(new THREE.HemisphereLight('#6b92c8', '#687d3a', 1.88));
 
-  const sunLight = new THREE.DirectionalLight('#fff2cc', 4.10);
-  sunLight.position.copy(SUN_DIRECTION).multiplyScalar(75);
-  sunLight.target.position.set(0.0, 0.0, -4.0);
+  const sunLight = new THREE.DirectionalLight('#fff1d4', 6.55);
+  sunLight.position.copy(SUN_DIRECTION).multiplyScalar(78);
+  sunLight.target.position.set(0.0, 0.0, -6.0);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(isMobileDev ? 1024 : 2048, isMobileDev ? 1024 : 2048);
-  sunLight.shadow.radius = 2.4;
-  sunLight.shadow.bias = -0.00045;
-  sunLight.shadow.normalBias = 0.035;
-  Object.assign(sunLight.shadow.camera, { left: -34, right: 34, top: 28, bottom: -26, near: 20, far: 145 });
+  sunLight.shadow.radius = 2.6;
+  sunLight.shadow.bias = -0.00055;
+  sunLight.shadow.normalBias = 0.055;
+  // Wide frustum so every lakeside and foreground oak casts crisp real shadows across the grasslands!
+  Object.assign(sunLight.shadow.camera, { left: -46, right: 46, top: 36, bottom: -36, near: 18, far: 160 });
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const skyFill = new THREE.DirectionalLight('#a2d0f8', 0.56);
-  skyFill.position.set(18, 22, -24);
+  const skyFill = new THREE.DirectionalLight('#6b92c8', 0.50);
+  skyFill.position.set(22, 20, -24);
   scene.add(skyFill);
 
   const sky = createMeadowSkyDome(SUN_DIRECTION);
@@ -231,8 +239,8 @@ function initRainbowMeadowScene() {
       tDiffuse:     { value: postRT.texture },
       tDepth:       { value: postRT.depthTexture },
       uTexelSize:   { value: new THREE.Vector2(1.0 / rtW, 1.0 / rtH) },
-      uBloomWeight: { value: 0.14 },
-      uExposure:    { value: 1.30 },
+      uBloomWeight: { value: 0.16 },
+      uExposure:    { value: 1.58 },
     },
     vertexShader: /* glsl */ `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
     fragmentShader: /* glsl */ `
@@ -251,9 +259,55 @@ function initRainbowMeadowScene() {
         return (2.0 * n * f) / (f + n - (z * 2.0 - 1.0) * (f - n));
       }
 
+      float fxaaLuma(vec3 rgb) {
+        float l = dot(rgb, vec3(0.299, 0.587, 0.114));
+        return sqrt(l / (1.0 + l));
+      }
+
       void main() {
-        vec3 col = texture(tDiffuse, vUv).rgb;
         float centerDepth = getLinearDepth(vUv);
+        vec3 col = texture(tDiffuse, vUv).rgb;
+
+        // Zero-cost 5-tap luma FXAA (0 extra draw calls, 0 extra RTs) for crisp mobile ridgelines, grass & oak twigs
+        {
+          vec2 dUv = uTexelSize * 0.75;
+          vec3 rgbNW = texture(tDiffuse, clamp(vUv + vec2(-dUv.x, -dUv.y), vec2(0.001), vec2(0.999))).rgb;
+          vec3 rgbNE = texture(tDiffuse, clamp(vUv + vec2( dUv.x, -dUv.y), vec2(0.001), vec2(0.999))).rgb;
+          vec3 rgbSW = texture(tDiffuse, clamp(vUv + vec2(-dUv.x,  dUv.y), vec2(0.001), vec2(0.999))).rgb;
+          vec3 rgbSE = texture(tDiffuse, clamp(vUv + vec2( dUv.x,  dUv.y), vec2(0.001), vec2(0.999))).rgb;
+
+          float lumaM  = fxaaLuma(col);
+          float lumaNW = fxaaLuma(rgbNW);
+          float lumaNE = fxaaLuma(rgbNE);
+          float lumaSW = fxaaLuma(rgbSW);
+          float lumaSE = fxaaLuma(rgbSE);
+
+          float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+          float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+          float lumaRange = lumaMax - lumaMin;
+
+          if (lumaRange > max(0.032, lumaMax * 0.075)) {
+            vec2 dir = vec2(
+              -((lumaNW + lumaNE) - (lumaSW + lumaSE)),
+               ((lumaNW + lumaSW) - (lumaNE + lumaSE))
+            );
+            float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 0.0078125);
+            float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+            dir = clamp(dir * rcpDirMin, vec2(-2.5), vec2(2.5)) * uTexelSize;
+
+            vec3 rgbA = 0.5 * (
+              texture(tDiffuse, clamp(vUv + dir * (1.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb +
+              texture(tDiffuse, clamp(vUv + dir * (2.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb
+            );
+            vec3 rgbB = rgbA * 0.5 + 0.25 * (
+              texture(tDiffuse, clamp(vUv + dir * -0.5, vec2(0.001), vec2(0.999))).rgb +
+              texture(tDiffuse, clamp(vUv + dir *  0.5, vec2(0.001), vec2(0.999))).rgb
+            );
+            float lumaB = fxaaLuma(rgbB);
+            col = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
+          }
+        }
+        // Near-field DoF bokeh disabled so every foreground wildflower renders razor-sharp on mobile & desktop
 
         float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         if (centerDepth < 45.0) {
@@ -269,20 +323,20 @@ function initRainbowMeadowScene() {
             occ += smoothstep(0.06, 0.38, diff) * smoothstep(1.25, 0.20, abs(diff));
           }
           float ssao = 1.0 - clamp((occ * 0.25) * 0.24, 0.0, 0.16);
-          col *= mix(vec3(0.82, 0.88, 0.82), vec3(1.0), ssao);
+          col *= mix(vec3(0.82, 0.88, 0.86), vec3(1.0), ssao);
         }
 
-        vec2 off = uTexelSize * 4.5;
+        vec2 off = uTexelSize * 3.0;
         vec3 bloom = vec3(0.0);
         vec2 taps[4] = vec2[4](vec2(0.85, 0.85), vec2(-0.85, 0.85), vec2(0.85, -0.85), vec2(-0.85, -0.85));
         for (int j = 0; j < 4; j++) {
           vec3 bs = texture(tDiffuse, clamp(vUv + taps[j] * off, vec2(0.002), vec2(0.998))).rgb;
           float bl = dot(bs, vec3(0.299, 0.587, 0.114));
-          bloom += bs * smoothstep(0.76, 1.28, bl);
+          bloom += bs * smoothstep(0.92, 1.48, bl);
         }
         col += (bloom * 0.25) * uBloomWeight;
 
-        col *= 1.0 - dot(vUv - 0.5, vUv - 0.5) * 0.10;
+        col *= 1.0 - dot(vUv - 0.5, vUv - 0.5) * 0.12;
         col *= uExposure;
         const mat3 acesM1 = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
         const mat3 acesM2 = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
@@ -290,14 +344,29 @@ function initRainbowMeadowScene() {
         col = clamp(acesM2 * ((av * (av + 0.0245786) - 0.000090537) / (av * (0.983729 * av + 0.4329510) + 0.238081)), 0.0, 1.0);
         col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
 
-        // Ultra-realistic photographic 3-way film grading (eliminates CGI/cartoon oversaturation)
+        // Real-photo Kodak 2383 / FX3 color grading: cool cyan-slate shadows, natural sage mids, warm cream highlights
         float luma = dot(col, vec3(0.299, 0.587, 0.114));
-        vec3 shadowTint = vec3(0.94, 0.97, 1.02);
-        vec3 hiTint     = vec3(1.03, 1.01, 0.95);
-        col *= mix(shadowTint, hiTint, smoothstep(0.18, 0.84, luma));
-        col = mix(vec3(luma), col, 0.99);
-        col = mix(col + vec3(0.012, 0.014, 0.012), col, smoothstep(0.0, 0.30, luma));
-        col = mix(col, col * col * (3.0 - 2.0 * col), 0.12);
+        vec3 shadowTint = vec3(0.93, 0.98, 1.05);
+        vec3 midTint    = vec3(1.00, 1.00, 0.98);
+        vec3 hiTint     = vec3(1.03, 1.00, 0.94);
+        vec3 grade = mix(shadowTint, midTint, smoothstep(0.06, 0.46, luma));
+        grade = mix(grade, hiTint, smoothstep(0.46, 0.88, luma));
+        col *= grade;
+        // Selective natural vibrance (+0.09) + ~9% green oversaturation restraint for crisp photographic harmony
+        float maxC = max(col.r, max(col.g, col.b));
+        float minC = min(col.r, min(col.g, col.b));
+        float sat = (maxC - minC) / max(maxC, 0.001);
+        float gLuma = dot(col, vec3(0.299, 0.587, 0.114));
+        float vibBoost = 0.09 * (1.0 - sat) * (1.0 - smoothstep(0.78, 0.98, gLuma));
+        col = mix(vec3(gLuma), col, 1.0 + vibBoost);
+        // Filmic British Lake District olive-sage green restraint (~10% gentler electric-green saturation)
+        float greenExcess = max(0.0, col.g - max(col.r, col.b));
+        float greenRoll = clamp(greenExcess * 0.72, 0.0, 0.24);
+        col = mix(col, vec3(gLuma) * vec3(1.02, 0.99, 0.96), greenRoll);
+        col.g -= greenExcess * 0.085;
+        // Luminous airy shadow toe lift + gentle S-curve preserving sunlit highlight headroom
+        col = mix(col + vec3(0.022, 0.027, 0.034), col, smoothstep(0.0, 0.34, gLuma));
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.05);
         fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       }
     `,
@@ -306,8 +375,8 @@ function initRainbowMeadowScene() {
 
   const audioEngine = createMeadowAudioEngine();
 
-  let windAmp = 0.12;
-  let sunScrub = 0.5;
+  let windAmp = 0.14;
+  let sunScrub = 0.45;
   let orbitLocked = true;
   let soundOn = false;
   let panelOpen = false;
@@ -431,7 +500,7 @@ function initRainbowMeadowScene() {
     </button>
     <label class="scrub-wrap">
       <span>Sun Arc</span>
-      <input id="inp-sun" class="scrub-slider" type="range" min="0" max="1" step="0.01" value="0.50" />
+      <input id="inp-sun" class="scrub-slider" type="range" min="0" max="1" step="0.01" value="0.45" />
     </label>
     <span id="scrub-hint" class="scrub-hint">Tap Ripple · Drag Wake</span>
   `;
@@ -441,26 +510,26 @@ function initRainbowMeadowScene() {
   panel.className = 'hud-panel';
   panel.style.display = 'none';
   const presetBtnsHtml = Object.entries(CAMERA_PRESETS)
-    .map(([k, p]) => `<button type="button" class="preset-btn ${k === 'reference' ? 'active' : ''}" data-preset="${k}">${p.label}</button>`)
+    .map(([k, p]) => `<button type="button" class="preset-btn ${k === 'vista' ? 'active' : ''}" data-preset="${k}">${p.label}</button>`)
     .join('');
   panel.innerHTML = `
     <div class="hud-title">Camera Presets</div>
     <div class="preset-grid">${presetBtnsHtml}</div>
     <div class="slider-row">
-      <div class="slider-label"><span>Meadow Breeze</span><span id="val-wind">0.12</span></div>
-      <input id="inp-wind" type="range" min="0" max="0.40" step="0.01" value="0.12" />
+      <div class="slider-label"><span>Volumetric Clouds</span><span id="val-clouds">37%</span></div>
+      <input id="inp-clouds" type="range" min="0" max="1" step="0.02" value="0.37" />
     </div>
     <div class="slider-row">
-      <div class="slider-label"><span>Rainbow Glow</span><span id="val-bow">100%</span></div>
-      <input id="inp-bow" type="range" min="0" max="1.6" step="0.05" value="1.00" />
+      <div class="slider-label"><span>Meadow Breeze</span><span id="val-wind">0.14</span></div>
+      <input id="inp-wind" type="range" min="0" max="0.40" step="0.01" value="0.14" />
     </div>
     <div class="slider-row">
-      <div class="slider-label"><span>Pond Reflection</span><span id="val-refl">94%</span></div>
-      <input id="inp-refl" type="range" min="0.2" max="1.3" step="0.05" value="0.94" />
+      <div class="slider-label"><span>Rainbow Veil</span><span id="val-bow">0%</span></div>
+      <input id="inp-bow" type="range" min="0" max="1.4" step="0.05" value="0.0" />
     </div>
     <div class="slider-row">
-      <div class="slider-label"><span>Daylight Exposure</span><span id="val-exp">1.14</span></div>
-      <input id="inp-exp" type="range" min="0.85" max="1.45" step="0.02" value="1.14" />
+      <div class="slider-label"><span>Daylight Exposure</span><span id="val-exp">1.58</span></div>
+      <input id="inp-exp" type="range" min="0.90" max="1.85" step="0.02" value="1.58" />
     </div>
     <div class="badge-row"><span>Three.js 0.187.0 WebGL2</span><span>Meadow Lake Threejs</span></div>
   `;
@@ -491,11 +560,10 @@ function initRainbowMeadowScene() {
 
   document.getElementById('inp-sun').addEventListener('input', (e) => {
     sunScrub = parseFloat(e.target.value);
-    const d = sunScrub - 0.5;
-    const newDir = new THREE.Vector3(-0.62 + d * 0.72, clamp(0.46 - Math.abs(d) * 0.22, 0.22, 0.60), 0.63).normalize();
-    sunLight.position.copy(newDir).multiplyScalar(75);
-    sky.material.uniforms.uSunDir.value.copy(newDir);
-    water.material.uniforms.uSunDir.value.copy(newDir);
+    const d = sunScrub - 0.45;
+    const newDir = new THREE.Vector3(-0.74 + d * 0.95, clamp(0.34 + Math.sin(sunScrub * Math.PI) * 0.18 - 0.12, 0.14, 0.56), 0.58 - d * 0.25).normalize();
+    sunLight.position.copy(newDir).multiplyScalar(78);
+    CLOUD_SHADOW_UNIFORMS.uSunDir.value.copy(newDir);
     renderer.shadowMap.needsUpdate = true;
   });
 
@@ -506,8 +574,11 @@ function initRainbowMeadowScene() {
       if (!preset) return;
       panel.querySelectorAll('.preset-btn').forEach((b) => b.classList.toggle('active', b === btn));
       cancelAnimationFrame(camAnimId);
-      const startPos = camera.position.clone(), endPos = new THREE.Vector3(...preset.pos);
-      const startTgt = controls.target.clone(), endTgt = new THREE.Vector3(...preset.target);
+      const activeFraming = key === 'vista'
+        ? getVistaFraming(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight)
+        : preset;
+      const startPos = camera.position.clone(), endPos = new THREE.Vector3(...activeFraming.pos);
+      const startTgt = controls.target.clone(), endTgt = new THREE.Vector3(...activeFraming.target);
       let t = 0;
       const stepCam = () => {
         t = Math.min(1, t + 0.05);
@@ -521,6 +592,11 @@ function initRainbowMeadowScene() {
     });
   });
 
+  document.getElementById('inp-clouds').addEventListener('input', (e) => {
+    const v = parseFloat(e.target.value);
+    CLOUD_SHADOW_UNIFORMS.uCloudCover.value = v;
+    document.getElementById('val-clouds').textContent = Math.round(v * 100) + '%';
+  });
   document.getElementById('inp-wind').addEventListener('input', (e) => {
     windAmp = parseFloat(e.target.value);
     trees.windUniforms.uWindAmp.value = windAmp;
@@ -530,11 +606,6 @@ function initRainbowMeadowScene() {
     const v = parseFloat(e.target.value);
     sky.material.uniforms.uRainbowStrength.value = v;
     document.getElementById('val-bow').textContent = Math.round(v * 100) + '%';
-  });
-  document.getElementById('inp-refl').addEventListener('input', (e) => {
-    const v = parseFloat(e.target.value);
-    water.material.uniforms.uReflectStrength.value = v;
-    document.getElementById('val-refl').textContent = Math.round(v * 100) + '%';
   });
   document.getElementById('inp-exp').addEventListener('input', (e) => {
     const v = parseFloat(e.target.value);
@@ -596,6 +667,7 @@ function initRainbowMeadowScene() {
   window.addEventListener('resize', () => {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
+    camera.fov = (w / Math.max(1, h)) < 0.75 ? 54 : 44;
     camera.aspect = w / h; camera.updateProjectionMatrix();
     curDpr = getDpr(w, h) * dprScale;
     renderer.setPixelRatio(curDpr);
@@ -606,4 +678,4 @@ function initRainbowMeadowScene() {
   });
 }
 
-initRainbowMeadowScene();
+initMeadowLakeScene();
