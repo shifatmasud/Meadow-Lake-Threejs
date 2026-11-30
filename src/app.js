@@ -6,7 +6,7 @@ import { createMeadowTrees } from './trees.js';
 import { createMeadowFoliage } from './foliage.js';
 
 const CAMERA_PRESETS = {
-  vista:    { label: 'Peaceful Vista', pos: [-5.8, 3.35, 14.8],  target: [0.8, 2.25, -18.0] },
+  vista:    { label: 'Peaceful Vista', pos: [-6.4, 4.15, 15.8],  target: [0.6, 3.10, -18.0] },
   meadow:   { label: 'Meadow Walk',  pos: [-3.8, 1.35, 11.2],  target: [4.0, 2.20, -16.0] },
   mirror:   { label: 'Lake Mirror',  pos: [8.8,  1.85,  8.6],  target: [-4.5, 2.60, -16.0] },
   overlook: { label: 'Valley Ridge', pos: [-16.5, 7.60, 19.5], target: [1.5, 1.60, -12.0] },
@@ -62,7 +62,7 @@ function createMeadowAudioEngine() {
 
       const windSrc = ctx.createBufferSource();
       windSrc.buffer = pinkBuf; windSrc.loop = true;
-      const windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
+      windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
       windGain = ctx.createGain(); windGain.gain.value = 0.22;
       windSrc.connect(windFilter); windFilter.connect(windGain); windGain.connect(masterGain);
       windSrc.start();
@@ -169,8 +169,8 @@ function initMeadowLakeScene() {
   const getVistaFraming = (w, h) => {
     const isPortrait = (w / Math.max(1, h)) < 0.75;
     return isPortrait
-      ? { fov: 54, pos: [-5.1, 5.15, 16.0], target: [-0.65, -1.15, -18.5] }
-      : { fov: 44, pos: CAMERA_PRESETS.vista.pos, target: CAMERA_PRESETS.vista.target };
+      ? { fov: 55, pos: [-5.4, 5.20, 16.4], target: [-0.2, 0.45, -18.5] }
+      : { fov: 46, pos: CAMERA_PRESETS.vista.pos, target: CAMERA_PRESETS.vista.target };
   };
   const initVista = getVistaFraming(width, height);
   const camera = new THREE.PerspectiveCamera(initVista.fov, width / height, 0.2, 320);
@@ -218,7 +218,7 @@ function initMeadowLakeScene() {
   scene.add(foliage.group);
 
   const water = createMeadowPond(SUN_DIRECTION, renderer);
-  water.setReflectExclude(null);
+  water.setReflectExclude(foliage.group);
   water.setSkyReflUniform(sky.material.uniforms.uFastRefl);
   scene.add(water.mesh);
 
@@ -241,6 +241,7 @@ function initMeadowLakeScene() {
       uTexelSize:   { value: new THREE.Vector2(1.0 / rtW, 1.0 / rtH) },
       uBloomWeight: { value: 0.16 },
       uExposure:    { value: 1.58 },
+      uIsMobile:    { value: isMobileDev ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
     fragmentShader: /* glsl */ `
@@ -250,6 +251,7 @@ function initMeadowLakeScene() {
       uniform vec2 uTexelSize;
       uniform float uBloomWeight;
       uniform float uExposure;
+      uniform float uIsMobile;
       in vec2 vUv;
       out vec4 fragColor;
 
@@ -265,7 +267,6 @@ function initMeadowLakeScene() {
       }
 
       void main() {
-        float centerDepth = getLinearDepth(vUv);
         vec3 col = texture(tDiffuse, vUv).rgb;
 
         // Zero-cost 5-tap luma FXAA (0 extra draw calls, 0 extra RTs) for crisp mobile ridgelines, grass & oak twigs
@@ -309,32 +310,35 @@ function initMeadowLakeScene() {
         }
         // Near-field DoF bokeh disabled so every foreground wildflower renders razor-sharp on mobile & desktop
 
-        float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-        if (centerDepth < 45.0) {
-          float occ = 0.0;
-          float aoRad = clamp(0.009 * (10.0 / max(centerDepth, 3.0)), 0.0025, 0.011);
-          float ang0 = ign * 1.570796;
-          float ca = cos(ang0), sa = sin(ang0);
-          mat2 rot = mat2(ca, -sa, sa, ca);
-          vec2 aoDirs[4] = vec2[4](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0));
-          for (int k = 0; k < 4; k++) {
-            float sDepth = getLinearDepth(vUv + (rot * aoDirs[k]) * aoRad);
-            float diff = centerDepth - sDepth;
-            occ += smoothstep(0.06, 0.38, diff) * smoothstep(1.25, 0.20, abs(diff));
+        if (uIsMobile < 0.5) {
+          float centerDepth = getLinearDepth(vUv);
+          float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          if (centerDepth < 45.0) {
+            float occ = 0.0;
+            float aoRad = clamp(0.009 * (10.0 / max(centerDepth, 3.0)), 0.0025, 0.011);
+            float ang0 = ign * 1.570796;
+            float ca = cos(ang0), sa = sin(ang0);
+            mat2 rot = mat2(ca, -sa, sa, ca);
+            vec2 aoDirs[4] = vec2[4](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0));
+            for (int k = 0; k < 4; k++) {
+              float sDepth = getLinearDepth(vUv + (rot * aoDirs[k]) * aoRad);
+              float diff = centerDepth - sDepth;
+              occ += smoothstep(0.06, 0.38, diff) * smoothstep(1.25, 0.20, abs(diff));
+            }
+            float ssao = 1.0 - clamp((occ * 0.25) * 0.24, 0.0, 0.16);
+            col *= mix(vec3(0.82, 0.88, 0.86), vec3(1.0), ssao);
           }
-          float ssao = 1.0 - clamp((occ * 0.25) * 0.24, 0.0, 0.16);
-          col *= mix(vec3(0.82, 0.88, 0.86), vec3(1.0), ssao);
-        }
 
-        vec2 off = uTexelSize * 3.0;
-        vec3 bloom = vec3(0.0);
-        vec2 taps[4] = vec2[4](vec2(0.85, 0.85), vec2(-0.85, 0.85), vec2(0.85, -0.85), vec2(-0.85, -0.85));
-        for (int j = 0; j < 4; j++) {
-          vec3 bs = texture(tDiffuse, clamp(vUv + taps[j] * off, vec2(0.002), vec2(0.998))).rgb;
-          float bl = dot(bs, vec3(0.299, 0.587, 0.114));
-          bloom += bs * smoothstep(0.92, 1.48, bl);
+          vec2 off = uTexelSize * 3.0;
+          vec3 bloom = vec3(0.0);
+          vec2 taps[4] = vec2[4](vec2(0.85, 0.85), vec2(-0.85, 0.85), vec2(0.85, -0.85), vec2(-0.85, -0.85));
+          for (int j = 0; j < 4; j++) {
+            vec3 bs = texture(tDiffuse, clamp(vUv + taps[j] * off, vec2(0.002), vec2(0.998))).rgb;
+            float bl = dot(bs, vec3(0.299, 0.587, 0.114));
+            bloom += bs * smoothstep(0.92, 1.48, bl);
+          }
+          col += (bloom * 0.25) * uBloomWeight;
         }
-        col += (bloom * 0.25) * uBloomWeight;
 
         col *= 1.0 - dot(vUv - 0.5, vUv - 0.5) * 0.12;
         col *= uExposure;
@@ -462,6 +466,10 @@ function initMeadowLakeScene() {
       triangles: lastMainTris,
       programs: renderer.info.programs ? renderer.info.programs.length : 0,
       dpr: renderer.getPixelRatio(),
+      canvasWidth: renderer.domElement.width,
+      canvasHeight: renderer.domElement.height,
+      canvasPixels: renderer.domElement.width * renderer.domElement.height,
+      simAwake: water.isSimAwake ? water.isSimAwake() : false,
     }),
   };
   window.__meadow = debugApi;
@@ -524,8 +532,8 @@ function initMeadowLakeScene() {
       <input id="inp-wind" type="range" min="0" max="0.40" step="0.01" value="0.14" />
     </div>
     <div class="slider-row">
-      <div class="slider-label"><span>Rainbow Veil</span><span id="val-bow">0%</span></div>
-      <input id="inp-bow" type="range" min="0" max="1.4" step="0.05" value="0.0" />
+      <div class="slider-label"><span>Rainbow Veil</span><span id="val-bow">100%</span></div>
+      <input id="inp-bow" type="range" min="0" max="1.4" step="0.05" value="1.0" />
     </div>
     <div class="slider-row">
       <div class="slider-label"><span>Daylight Exposure</span><span id="val-exp">1.58</span></div>
@@ -564,6 +572,7 @@ function initMeadowLakeScene() {
     const newDir = new THREE.Vector3(-0.74 + d * 0.95, clamp(0.34 + Math.sin(sunScrub * Math.PI) * 0.18 - 0.12, 0.14, 0.56), 0.58 - d * 0.25).normalize();
     sunLight.position.copy(newDir).multiplyScalar(78);
     CLOUD_SHADOW_UNIFORMS.uSunDir.value.copy(newDir);
+    if (sky.markDirty) sky.markDirty();
     renderer.shadowMap.needsUpdate = true;
   });
 
@@ -595,6 +604,7 @@ function initMeadowLakeScene() {
   document.getElementById('inp-clouds').addEventListener('input', (e) => {
     const v = parseFloat(e.target.value);
     CLOUD_SHADOW_UNIFORMS.uCloudCover.value = v;
+    if (sky.markDirty) sky.markDirty();
     document.getElementById('val-clouds').textContent = Math.round(v * 100) + '%';
   });
   document.getElementById('inp-wind').addEventListener('input', (e) => {
@@ -605,6 +615,7 @@ function initMeadowLakeScene() {
   document.getElementById('inp-bow').addEventListener('input', (e) => {
     const v = parseFloat(e.target.value);
     sky.material.uniforms.uRainbowStrength.value = v;
+    if (sky.markDirty) sky.markDirty();
     document.getElementById('val-bow').textContent = Math.round(v * 100) + '%';
   });
   document.getElementById('inp-exp').addEventListener('input', (e) => {
@@ -633,13 +644,14 @@ function initMeadowLakeScene() {
     curParallaxX += (targetParallaxX - curParallaxX) * Math.min(1, dt * 4.0);
     curParallaxY += (targetParallaxY - curParallaxY) * Math.min(1, dt * 4.0);
     sky.update(dt);
+    const skyRefreshed = sky.renderBake ? sky.renderBake(renderer) : false;
     trees.update(now * 0.001);
     controls.update();
     if (!isDraggingOrbit && (Math.abs(curParallaxX) > 0.0005 || Math.abs(curParallaxY) > 0.0005)) {
       camera.position.x += curParallaxX * 0.012;
       camera.position.y += curParallaxY * 0.010;
     }
-    water.mesh.update(renderer, scene, camera, dt);
+    water.mesh.update(renderer, scene, camera, dt, skyRefreshed);
     renderWithPostFX();
 
     smoothDt = smoothDt * 0.92 + dt * 0.08;
@@ -648,7 +660,7 @@ function initMeadowLakeScene() {
       const cw = container.clientWidth || window.innerWidth, ch = container.clientHeight || window.innerHeight;
       const baseDpr = getDpr(cw, ch);
       let nextScale = dprScale;
-      if (smoothDt > 0.032 && dprScale > 0.78) nextScale = Math.max(0.78, dprScale - 0.12);
+      if (smoothDt > 0.028 && dprScale > 0.72) nextScale = Math.max(0.72, dprScale - 0.10);
       else if (smoothDt < 0.019 && dprScale < 1.0) nextScale = Math.min(1.0, dprScale + 0.08);
       if (Math.abs(nextScale - dprScale) > 0.01) {
         dprScale = nextScale;
@@ -667,7 +679,7 @@ function initMeadowLakeScene() {
   window.addEventListener('resize', () => {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
-    camera.fov = (w / Math.max(1, h)) < 0.75 ? 54 : 44;
+    camera.fov = (w / Math.max(1, h)) < 0.75 ? 55 : 46;
     camera.aspect = w / h; camera.updateProjectionMatrix();
     curDpr = getDpr(w, h) * dprScale;
     renderer.setPixelRatio(curDpr);

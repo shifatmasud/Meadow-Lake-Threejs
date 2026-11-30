@@ -199,32 +199,32 @@ function createDenseGrassTuftTexture() {
     ctx.fill();
   }
 
-  // Layer 1: Dense dark cool basal thatch & low crisscrossing under-blades (eliminates bottom gaps)
-  for (let i = 0; i < 36; i++) {
-    const u = (i + rng() * 0.8) / 36;
-    const bx = 28 + u * (size - 56);
-    const h = 115 + rng() * 145;
-    const lean = (u - 0.5) * 90 + (rng() - 0.5) * 95;
-    const baseW = 14 + rng() * 11;
-    drawBlade(bx, h, lean, baseW, (rng() - 0.5) * 1.4, 0.96);
+  // Layer 1: 48 dense dark cool basal thatch & crisscrossing under-blades (fills lower 75% with zero gaps)
+  for (let i = 0; i < 48; i++) {
+    const u = (i + rng() * 0.8) / 48;
+    const bx = 20 + u * (size - 40);
+    const h = 145 + rng() * 205;
+    const lean = (u - 0.5) * 95 + (rng() - 0.5) * 105;
+    const baseW = 16 + rng() * 13;
+    drawBlade(bx, h, lean, baseW, (rng() - 0.5) * 1.4, 0.98);
   }
 
-  // Layer 2: 56 dense overlapping gracefully curving meadow fescue blades
-  const mainBlades = 56;
+  // Layer 2: 84 dense overlapping gracefully curving meadow fescue blades
+  const mainBlades = 84;
   for (let i = 0; i < mainBlades; i++) {
-    const u = (i + 0.15 + rng() * 0.7) / mainBlades;
-    const bx = 22 + u * (size - 44);
-    const archEnv = 0.68 + 0.32 * Math.sin(u * Math.PI);
-    const h = (240 + rng() * 235) * archEnv;
-    const outward = (u - 0.5) * 135;
-    const lean = outward + (rng() - 0.5) * 120;
-    const baseW = 9.5 + rng() * 8.5;
+    const u = (i + 0.12 + rng() * 0.76) / mainBlades;
+    const bx = 16 + u * (size - 32);
+    const archEnv = 0.72 + 0.28 * Math.sin(u * Math.PI);
+    const h = (255 + rng() * 235) * archEnv;
+    const outward = (u - 0.5) * 140;
+    const lean = outward + (rng() - 0.5) * 125;
+    const baseW = 10.5 + rng() * 9.0;
     drawBlade(bx, h, lean, baseW, (rng() - 0.45) * 1.8, 1.0);
   }
 
-  // Layer 3: 10 delicate tall meadow fescue seed heads / golden-ochre panicles
-  for (let s = 0; s < 10; s++) {
-    const u = (s + 0.5 + (rng() - 0.5) * 0.5) / 10;
+  // Layer 3: 12 delicate tall meadow fescue seed heads / golden-ochre panicles
+  for (let s = 0; s < 12; s++) {
+    const u = (s + 0.5 + (rng() - 0.5) * 0.5) / 12;
     const bx = 54 + u * (size - 108);
     const h = 350 + rng() * 135;
     const lean = (u - 0.5) * 110 + (rng() - 0.5) * 70;
@@ -313,7 +313,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
         vPetalFade = ${fadeFarDist ? '(1.0 - smoothstep(16.0, 34.0, camInstDist)) * smoothstep(5.4, 6.8, camInstDist)' : '1.0'};
         vOakAO = ${petalShading ? '1.0' : 'getOakTrunkContactAO(instOrigin)'};
         ${fadeFarDist ? 'transformed *= vPetalFade;' : ''}
-        ${taperFarHill ? 'float instJit = (mfHash(instOrigin.xz * 0.73 + vec2(11.3, -7.1)) - 0.5) * 14.0; float contourWave = (mfNoise(instOrigin.xz * 0.045) - 0.5) * 9.0; float hillTaper = 1.0 - smoothstep(26.0, 48.0, -instOrigin.z + instJit + contourWave); vHillTaper = hillTaper; if (hillTaper < 0.025) { transformed = vec3(0.0); } else { transformed.y *= hillTaper; transformed.xz *= mix(0.15, 1.0, sqrt(hillTaper)); }' : 'vHillTaper = 1.0;'}
+        ${taperFarHill ? 'float instJit = (mfHash(instOrigin.xz * 0.73 + vec2(11.3, -7.1)) - 0.5) * 14.0; float contourWave = (mfNoise(instOrigin.xz * 0.045) - 0.5) * 9.0; float hillTaper = 1.0 - smoothstep(52.0, 70.0, -instOrigin.z + instJit + contourWave); vHillTaper = hillTaper; if (hillTaper < 0.025) { transformed = vec3(0.0); } else { transformed.y *= hillTaper; transformed.xz *= mix(0.15, 1.0, sqrt(hillTaper)); }' : 'vHillTaper = 1.0;'}
         float gustWave = sin(uTime * 1.45 + dot(instOrigin.xz, vec2(0.22, 0.16))) * 0.65
                        + sin(uTime * 2.35 + dot(instOrigin.xz, vec2(0.54, -0.38)) + position.x * 1.4) * 0.35;
         float bend = vFolH * vFolH;
@@ -345,7 +345,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
           mt = mix(mt, mix(vec3(1.18, 1.08, 0.76), vec3(1.34, 1.18, 0.68), tipBias), mStraw * 0.58);
           float fgMask = smoothstep(2.0, 10.5, instOrigin.z);
           float mgMask = smoothstep(4.0, 18.0, -instOrigin.z);
-          float farMatch = smoothstep(26.0, 44.0, -instOrigin.z);
+          float farMatch = smoothstep(48.0, 66.0, -instOrigin.z);
           mt = mix(mt, vec3(1.0), farMatch * 0.82);
           mt *= mix(vec3(1.0), vec3(0.78, 0.87, 0.95), fgMask);
           mt *= mix(vec3(1.0), vec3(1.08, 1.05, 0.94), mgMask);
@@ -382,7 +382,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
         vec3 fV = normalize(cameraPosition - vFolWorldPos);
         vec3 fN = normalize(vFolWorldNorm);
         // Real photographic vertical petal/blade shading + seamless hillslope albedo merge as Tier-2 tufts taper to 0 height
-        float farTuftLift = ${petalShading ? '0.0' : 'max(smoothstep(24.0, 44.0, -vFolWorldPos.z), 1.0 - smoothstep(0.10, 0.85, vHillTaper))'};
+        float farTuftLift = ${petalShading ? '0.0' : 'max(smoothstep(48.0, 66.0, -vFolWorldPos.z), 1.0 - smoothstep(0.10, 0.85, vHillTaper))'};
         float selfAO = mix(${petalShading ? '0.54, 1.12' : '0.82, 1.20'}, smoothstep(0.0, ${petalShading ? '0.72' : '0.62'}, vFolH));
         ${petalShading ? '' : 'selfAO = mix(selfAO, 1.24, farTuftLift * 0.96);'}
         vec3 rootCoolTint = mix(${petalShading ? 'vec3(0.70, 0.74, 0.84)' : 'vec3(0.78, 0.89, 0.82)'}, vec3(1.0), smoothstep(0.0, 0.50, vFolH));
@@ -422,7 +422,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
 
           // Restore vibrant warm afternoon sunlight (#fff0d4) on sunlit grass & translucent backlit petals
           reflectedLight.directDiffuse += uSssCol * diffuseColor.rgb * (min(backL2 * ${petalShading ? '0.72, 0.52' : '0.48, 0.34'}) * tipTrans2 + tipSheen2 + ${petalShading ? '0.06' : '0.12'}) * uSssAmt * cSh2 * sunLitMask;
-          ${petalShading ? 'reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.941, 0.831) * (0.07 + 0.11 * wrapL2) * cSh2 * sunLitMask;' : 'float farTuftZ = smoothstep(28.0, 52.0, -vFolWorldPos.z); float mgSunLift = smoothstep(4.0, 22.0, -vFolWorldPos.z) * 0.12; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.945, 0.825) * (0.18 + mgSunLift + farTuftZ * 0.08 + tipTrans2 * mix(0.22, 0.10, farTuftZ)) * cSh2 * sunLitMask;'}
+          ${petalShading ? 'reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.941, 0.831) * (0.07 + 0.11 * wrapL2) * cSh2 * sunLitMask;' : 'float farTuftZ = smoothstep(50.0, 68.0, -vFolWorldPos.z); float mgSunLift = smoothstep(4.0, 22.0, -vFolWorldPos.z) * 0.12; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.945, 0.825) * (0.18 + mgSunLift + farTuftZ * 0.08 + tipTrans2 * mix(0.22, 0.10, farTuftZ)) * cSh2 * sunLitMask;'}
           reflectedLight.directSpecular += vec3(1.0, 0.94, 0.78) * specSheen2 * uSssAmt * cSh2 * sunLitMask;
           ${petalShading ? '' : 'reflectedLight.directDiffuse += vec3(1.0, 0.91, 0.64) * grazing2 * tipTrans2 * 0.16 * uSssAmt * cSh2 * sunLitMask;'}
 
@@ -537,19 +537,19 @@ function buildLongCurvy3DGrassGeo() {
 // =========================================================================
 // 6. TIER-2 DENSE MULTI-BLADE TUFT CLUSTER GEOMETRY (3 CURVED CROSSED CARDS = 12 TRIS)
 // =========================================================================
-function buildDenseTuftClusterGeo() {
+function buildDenseTuftClusterGeo(widthScale = 1.0) {
   const positions = [], normals = [], uvs = [], indices = [];
   const rng = createRng(33409);
 
-  // 3 curved outward-leaning crossed cards: 3 cards x 4 tris = 12 tris/cluster
-  const cardCount = 3;
-  const cardWidth = 1.15;
+  // 2 wide curved outward-leaning crossed cards: 2 cards x 4 tris = 8 tris/cluster (50% more instances in same budget!)
+  const cardCount = 2;
+  const cardWidth = 1.38 * widthScale;
   for (let c = 0; c < cardCount; c++) {
-    const ang = (c / cardCount) * Math.PI + (rng() - 0.5) * 0.26;
+    const ang = (c / cardCount) * Math.PI + (rng() - 0.5) * 0.22;
     const tx = Math.cos(ang), tz = Math.sin(ang);     // along card width
     const nx = -tz, nz = tx;                          // outward normal of card
     const leanSign = c % 2 === 0 ? 1.0 : -1.0;
-    const h = 0.42 + rng() * 0.14;                    // 0.42-0.56m height
+    const h = 0.50 + rng() * 0.16;                    // 0.50-0.66m height
     const curveOut = (0.14 + rng() * 0.08) * leanSign;
     const ox = nx * (0.04 * leanSign);
     const oz = nz * (0.04 * leanSign);
@@ -767,6 +767,7 @@ function buildShoreCobbleGeo() {
 // 10. POPULATE ULTRA-DENSE GRASSLANDS, SHORELINE STONES & WILDFLOWER DRIFTS
 // =========================================================================
 export function createMeadowFoliage(sunDir, windUniforms) {
+  const isMobileDev = (typeof window !== 'undefined') && (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520);
   const group = new THREE.Group();
   const rng = createRng(73109);
   const dummy = new THREE.Object3D();
@@ -827,11 +828,11 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     if (Math.hypot(x + 5.8, z - 14.8) < 2.5) continue;
     if (getStreamSignedDistance(x, z) < 0.58) continue;
     const y = getTerrainHeight(x, z);
-    if (y - WATER_LEVEL < 0.09 + rng() * 0.04) continue;
+    if (y - WATER_LEVEL < 0.09 + rng() * 0.04 || y > 5.6) continue;
     const camDist = Math.hypot(x + 8.4, z - 13.2);
     const nearLush = 0.85 + 0.35 * (1.0 - smoothstep(2.0, 16.0, camDist));
     grassSpots.push({ x, y: y - 0.06, z, s: (0.82 + rng() * 0.42) * nearLush });
-    if (grassSpots.length >= 1250) break;
+    if (grassSpots.length >= (isMobileDev ? 850 : 1250)) break;
   }
 
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassSpots.length);
@@ -864,18 +865,18 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   grassInst.updateMatrix();
   group.add(grassInst);
 
-  // --- B. TIER-2 HIGH-DENSITY MULTI-BLADE BOTANICAL GRASS TUFT CARDS (8,400 x 12 = 100,800 tris, 1 draw call!) ---
+  // --- B. TIER-2 ULTRA-DENSE 8-TRI BOTANICAL GRASS TUFT CARDS (13,000 x 8 = 104,000 tris desktop / 9,200 x 8 = 73,600 tris mobile, 1 draw call!) ---
   const tuftTex = createDenseGrassTuftTexture();
-  const tuftGeo = buildDenseTuftClusterGeo();
+  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.16 : 1.0);
   const tuftMat = new THREE.MeshStandardMaterial({
     map: tuftTex,
-    alphaTest: 0.32,
+    alphaTest: 0.30,
     roughness: 0.86,
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
   attachMeadowFoliageShader(tuftMat, sunDir, '#ccd074', 0.68, windUniforms, 'grass-tufts', {
-    hScale: 0.52,
+    hScale: 0.58,
     hazeStart: 68.0,
     hazeEnd: 180.0,
     hazeMax: 0.52,
@@ -883,53 +884,68 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     taperFarHill: true,
   });
 
-  const TARGET_TUFTS = 7950;
+  function getTerrainSlope(x, z) {
+    const dx = (getTerrainHeight(x + 1.0, z) - getTerrainHeight(x - 1.0, z)) * 0.5;
+    const dz = (getTerrainHeight(x, z + 1.0) - getTerrainHeight(x, z - 1.0)) * 0.5;
+    return Math.hypot(dx, dz);
+  }
+  function isGreenMeadowSpot(x, z, y) {
+    if (y - WATER_LEVEL < 0.09 + rng() * 0.05) return false;
+    // Rolling green hills up to y <= 8.2m for z > -46, stepping cleanly down to y <= 5.8m at mountain footline (z = -66)
+    const mountainFootY = z > -46.0 ? 8.2 : (8.2 - smoothstep(-46.0, -64.0, z) * 2.4);
+    if (y > mountainFootY) return false;
+    const slope = getTerrainSlope(x, z);
+    // Exclude steep rocky mountain slopes cleanly so ZERO grass climbs onto the rocky Lake District peaks
+    if ((z < -46.0 && slope > 0.26) || slope > 0.30) return false;
+    return true;
+  }
+
+  const TARGET_TUFTS = isMobileDev ? 9200 : 13000;
   const hillGrassSpots = [];
 
   // Pass 1: Isotropic 2D R2 quasirandom (plastic-constant) low-discrepancy scatter carpeting
-  // left hills, right hills, foreground-to-midground transition, and far meadow up to z = -62 with ZERO row striping!
+  // foreground, lakeside banks, left/right rolling hills, and ALL green hills behind the oaks up to z = -66 with ZERO row striping!
   const R2_A1 = 0.7548776662466927;
   const R2_A2 = 0.5698402909980532;
-  const totalSamples = 11200;
+  const totalSamples = isMobileDev ? 15500 : 22500;
   for (let n = 1; n <= totalSamples && hillGrassSpots.length < TARGET_TUFTS; n++) {
     const uNorm = (0.5 + R2_A1 * n) % 1.0;
     const vNorm = (0.5 + R2_A2 * n) % 1.0;
-    const zBase = 16.5 - Math.pow(vNorm, 1.04) * 78.5;
-    const xHalf = 25.0 + Math.max(0.0, -zBase) * 0.82;
+    const zBase = 17.5 - Math.pow(vNorm, 1.02) * 83.5;
+    const xHalf = 28.0 + Math.max(0.0, -zBase) * 0.85;
     const x = -xHalf + uNorm * xHalf * 2.0 + (rng() - 0.5) * 0.65;
     const z = zBase + (rng() - 0.5) * 0.65;
-    if (z < -62.0 || z > 17.5) continue;
+    if (z < -66.0 || z > 18.0) continue;
     if (getPondSignedDistance(x, z) < 0.16) continue;
     if (getStreamSignedDistance(x, z) < 0.48) continue;
     const y = getTerrainHeight(x, z);
-    if (y - WATER_LEVEL < 0.09 + rng() * 0.05) continue;
-    const distFactor = smoothstep(4.0, 34.0, Math.max(0.0, -z + 6.0));
-    // Smooth stochastic thinning over 20m (-42..-62) paired with shader jittered height-to-zero taper
-    if (z < -62.0) continue;
-    const stochKeep = 1.0 - smoothstep(42.0, 62.0, -z) * 0.68;
+    if (!isGreenMeadowSpot(x, z, y)) continue;
+    const distFactor = smoothstep(4.0, 44.0, Math.max(0.0, -z + 6.0));
+    // Smooth stochastic thinning pushed back to z = -56..-68 paired with shader jittered height-to-zero taper
+    const stochKeep = 1.0 - smoothstep(56.0, 68.0, -z) * 0.65;
     if (rng() > stochKeep) continue;
-    const crestFade = 1.0 - smoothstep(36.0, 58.0, -z);
-    const baseScale = (0.94 + rng() * 0.34) * (1.0 + distFactor * 0.24);
+    const crestFade = 1.0 - smoothstep(52.0, 66.0, -z);
+    const baseScale = (0.96 + rng() * 0.34) * (1.0 + distFactor * 0.32);
     hillGrassSpots.push({ x, y: y - 0.05, z, s: baseScale, crestFade });
   }
 
-  // Pass 2: Extra overlapping density on visible left/right hillsides & far-midground slopes behind midground oaks (to z = -56)
+  // Pass 2: Extra overlapping density across rolling hills behind oaks & lakeside banks (to z = -66)
   let safety = 0;
-  while (hillGrassSpots.length < TARGET_TUFTS && safety < 28000) {
+  while (hillGrassSpots.length < TARGET_TUFTS && safety < 55000) {
     safety++;
-    const z = 14.0 - Math.pow(rng(), 0.96) * 72.0;
-    const xSpan = 24.0 + Math.max(0.0, -z) * 0.72;
+    const z = 16.0 - Math.pow(rng(), 0.94) * 82.0;
+    const xSpan = 28.0 + Math.max(0.0, -z) * 0.82;
     const x = (rng() - 0.5) * 2.0 * xSpan;
+    if (z < -66.0 || z > 17.5) continue;
     if (getPondSignedDistance(x, z) < 0.18) continue;
     if (getStreamSignedDistance(x, z) < 0.48) continue;
     const y = getTerrainHeight(x, z);
-    if (y - WATER_LEVEL < 0.09 + rng() * 0.05) continue;
-    const distFactor = smoothstep(4.0, 34.0, Math.max(0.0, -z + 6.0));
-    if (z < -62.0) continue;
-    const stochKeep = 1.0 - smoothstep(42.0, 62.0, -z) * 0.68;
+    if (!isGreenMeadowSpot(x, z, y)) continue;
+    const distFactor = smoothstep(4.0, 44.0, Math.max(0.0, -z + 6.0));
+    const stochKeep = 1.0 - smoothstep(56.0, 68.0, -z) * 0.65;
     if (rng() > stochKeep) continue;
-    const crestFade = 1.0 - smoothstep(36.0, 58.0, -z);
-    hillGrassSpots.push({ x, y: y - 0.05, z, s: (0.94 + rng() * 0.34) * (1.0 + distFactor * 0.22), crestFade });
+    const crestFade = 1.0 - smoothstep(52.0, 66.0, -z);
+    hillGrassSpots.push({ x, y: y - 0.05, z, s: (0.96 + rng() * 0.34) * (1.0 + distFactor * 0.30), crestFade });
   }
   if (hillGrassSpots.length > TARGET_TUFTS) {
     hillGrassSpots.length = TARGET_TUFTS;
@@ -956,7 +972,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     dummy.position.set(g.x, g.y, g.z);
     dummy.rotation.set((rng() - 0.5) * 0.12, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.12);
     const cf = g.crestFade !== undefined ? g.crestFade : 1.0;
-    const farZ = smoothstep(28.0, 50.0, -g.z);
+    const farZ = smoothstep(46.0, 66.0, -g.z);
     dummy.scale.set(
       g.s * (1.02 + rng() * 0.24) * (0.94 + fescueDrift * 0.18),
       g.s * (0.88 + rng() * 0.24) * heightMul,
