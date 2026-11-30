@@ -23,16 +23,15 @@ import { GPGPUWater, CausticsGenerator } from './gpgpuWater.js';
 // Flat LCL condensation base (1.35 km), billowing cauliflower tops, 50-65% sky corridors,
 // zero step-shell arcs, zero edge dithering.
 export function createMeadowSkyDome(sunDir) {
-  const vertexShader = /* glsl */ `
-    out vec3 vWorldDir;
+  const bakeVertexShader = /* glsl */ `
+    out vec2 vUv;
     void main() {
-      vec4 worldPos = modelMatrix * vec4(position, 1.0);
-      vWorldDir = normalize(position);
-      gl_Position = projectionMatrix * viewMatrix * worldPos;
+      vUv = uv;
+      gl_Position = vec4(position.xy, 0.0, 1.0);
     }
   `;
 
-  const fragmentShader = /* glsl */ `
+  const bakeFragmentShader = /* glsl */ `
     precision highp float;
     uniform vec3 uSunDir;
     uniform float uTime;
@@ -40,7 +39,7 @@ export function createMeadowSkyDome(sunDir) {
     uniform float uIsMobile;
     uniform float uCloudCover;
     uniform float uRainbowStrength;
-    in vec3 vWorldDir;
+    in vec2 vUv;
     out vec4 fragColor;
 
     vec3 srgbToLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
@@ -237,7 +236,10 @@ export function createMeadowSkyDome(sunDir) {
     }
 
     void main() {
-      vec3 dir = normalize(vWorldDir);
+      float phi = (vUv.x - 0.5) * 6.28318530718;
+      float elev = mix(-0.15, 1.57079632679, vUv.y);
+      float cosE = cos(elev);
+      vec3 dir = normalize(vec3(cosE * sin(phi), sin(elev), -cosE * cos(phi)));
       vec3 sunD = normalize(uSunDir);
       float sunCos = clamp(dot(dir, sunD), -1.0, 1.0);
       float y = max(dir.y, 0.0);
@@ -293,11 +295,11 @@ export function createMeadowSkyDome(sunDir) {
         float marchLen = rawLen / (1.0 + rawLen / 28000.0);
         if (marchLen > 10.0) {
           bool isFast = uFastRefl > 0.5;
-          int STEPS = isFast ? 8 : (uIsMobile > 0.5 ? 40 : 52);
+          int STEPS = isFast ? 8 : (uIsMobile > 0.5 ? 28 : 40);
           float stepLen = marchLen / float(STEPS);
           float tMax = tStart + marchLen;
 
-          // Smooth 52/40-step raymarch + 0.26 * stepLen centered IGN jitter: zero step-shell rings AND zero thin-edge stippling
+          // Smooth 40/28-step cached equirectangular raymarch + 0.26 * stepLen centered IGN jitter
           float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
           float t = tStart + (0.5 + (ign - 0.5) * 0.26) * stepLen;
 
@@ -313,7 +315,7 @@ export function createMeadowSkyDome(sunDir) {
           vec3 accumLight = vec3(0.0);
           float transmittance = 1.0;
 
-          for (int i = 0; i < 52; i++) {
+          for (int i = 0; i < 40; i++) {
             if (i >= STEPS || t > tMax || transmittance < 0.045) break;
 
             vec3 pos = dir * t;
@@ -372,16 +374,45 @@ export function createMeadowSkyDome(sunDir) {
       }
 
       if (uRainbowStrength > 0.01 && dir.y > -0.02) {
-        vec3 bowCenter = normalize(vec3(0.18, -0.08, -1.0));
+        // Tuned so full arch crowns cleanly above central mountain gap in open sky in BOTH desktop (46 deg) and mobile portrait (55 deg)
+        vec3 bowCenter = normalize(vec3(0.15, -0.145, -1.0));
         float angDeg = degrees(acos(clamp(dot(dir, bowCenter), -1.0, 1.0)));
-        float bowT = (angDeg - 23.0) / 3.8;
-        if (bowT > -0.25 && bowT < 1.25) {
-          float env = smoothstep(-0.15, 0.18, bowT) * smoothstep(1.15, 0.82, bowT);
+        float groundFade = smoothstep(0.012, 0.105, dir.y);
+        float reflAtten = uFastRefl > 0.5 ? 0.94 : 1.0;
+
+        // Subtle atmospheric supernumerary inner brightness inside the primary bow
+        float innerGlow = smoothstep(19.2, 14.5, angDeg) * 0.028 * groundFade * uRainbowStrength;
+        skyCol += srgbToLinear(vec3(0.95, 0.97, 1.00)) * innerGlow * reflAtten;
+
+        // Primary luminous photographic post-shower rainbow (violet inner -> cyan -> green -> gold -> red-orange outer, 18.8..22.4 deg)
+        float bowT = (angDeg - 18.8) / 3.6;
+        if (bowT > -0.22 && bowT < 1.22) {
+          float env = smoothstep(-0.16, 0.20, bowT) * smoothstep(1.16, 0.80, bowT);
+          env = pow(clamp(env, 0.0, 1.0), 1.05);
           vec3 spec = rainbowSpectrum(clamp(bowT, 0.0, 1.0));
-          vec3 bowLin = srgbToLinear(mix(vec3(1.0), spec, 0.86));
-          float groundFade = smoothstep(0.01, 0.13, dir.y);
-          float reflAtten = uFastRefl > 0.5 ? 0.45 : 1.0;
-          skyCol += bowLin * env * 0.15 * groundFade * reflAtten * uRainbowStrength;
+          float sLuma = dot(spec, vec3(0.299, 0.587, 0.114));
+          vec3 vividSpec = mix(vec3(sLuma), spec, 0.94);
+          vec3 bowLin = srgbToLinear(mix(vec3(0.96, 0.97, 0.99), vividSpec, 0.93));
+          float mistSoft = mix(0.72, 1.0, smoothstep(0.03, 0.19, dir.y));
+          float bowMask = env * groundFade * mistSoft * reflAtten * uRainbowStrength;
+          // Chromatic contrast boost over bright sunlit clouds so spectral bands stay unmistakable without clipping to flat white
+          float bgLuma = dot(skyCol, vec3(0.2126, 0.7152, 0.0722));
+          skyCol = mix(skyCol, skyCol * mix(vec3(1.0), vividSpec * 1.15 + vec3(0.16), 0.46), clamp(bowMask * smoothstep(0.40, 1.55, bgLuma) * 0.68, 0.0, 0.60));
+          skyCol += bowLin * bowMask * 0.72;
+        }
+
+        // Subtle inverted secondary outer rainbow (~28% strength, red inner -> violet outer, 24.8..28.8 deg)
+        float secT = (angDeg - 24.8) / 4.0;
+        if (secT > -0.20 && secT < 1.20) {
+          float secEnv = smoothstep(-0.15, 0.24, secT) * smoothstep(1.15, 0.76, secT);
+          vec3 secSpec = rainbowSpectrum(1.0 - clamp(secT, 0.0, 1.0));
+          float secLuma = dot(secSpec, vec3(0.299, 0.587, 0.114));
+          vec3 secSoft = mix(vec3(secLuma), secSpec, 0.86);
+          vec3 secLin = srgbToLinear(mix(vec3(0.96, 0.97, 0.99), secSoft, 0.88));
+          float secMask = secEnv * groundFade * reflAtten * uRainbowStrength;
+          float bgLumaS = dot(skyCol, vec3(0.2126, 0.7152, 0.0722));
+          skyCol = mix(skyCol, skyCol * mix(vec3(1.0), secSoft * 1.10 + vec3(0.22), 0.24), clamp(secMask * smoothstep(0.45, 1.60, bgLumaS) * 0.34, 0.0, 0.28));
+          skyCol += secLin * secMask * (0.72 * 0.28);
         }
       }
 
@@ -393,19 +424,81 @@ export function createMeadowSkyDome(sunDir) {
   `;
 
   const isMobileSky = (typeof window !== 'undefined') && (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520);
+  const bakeW = isMobileSky ? 512 : 768;
+  const bakeH = isMobileSky ? 256 : 384;
+  const bakeRT = new THREE.WebGLRenderTarget(bakeW, bakeH, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    type: THREE.HalfFloatType,
+    depthBuffer: false,
+    stencilBuffer: false,
+  });
+  bakeRT.texture.wrapS = THREE.RepeatWrapping;
+  bakeRT.texture.wrapT = THREE.ClampToEdgeWrapping;
+
+  const uRainbowStrength = { value: 1.0 };
+  const uFastRefl = { value: 0.0 };
+
+  const bakeMat = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: bakeVertexShader,
+    fragmentShader: bakeFragmentShader,
+    uniforms: {
+      uSunDir: CLOUD_SHADOW_UNIFORMS.uSunDir,
+      uTime: CLOUD_SHADOW_UNIFORMS.uTime,
+      uFastRefl: { value: 0.0 },
+      uIsMobile: { value: isMobileSky ? 1.0 : 0.0 },
+      uCloudCover: CLOUD_SHADOW_UNIFORMS.uCloudCover,
+      uRainbowStrength,
+    },
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const bakeScene = new THREE.Scene();
+  const bakeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const bakeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bakeMat);
+  bakeQuad.frustumCulled = false;
+  bakeQuad.matrixAutoUpdate = false;
+  bakeQuad.updateMatrix();
+  bakeScene.add(bakeQuad);
+
+  // Visible sky dome: 1 single texture() fetch per pixel for both main pass and planar reflection pass!
+  const displayVertexShader = /* glsl */ `
+    out vec3 vWorldDir;
+    void main() {
+      vec4 worldPos = modelMatrix * vec4(position, 1.0);
+      vWorldDir = normalize(position);
+      gl_Position = projectionMatrix * viewMatrix * worldPos;
+    }
+  `;
+  const displayFragmentShader = /* glsl */ `
+    precision highp float;
+    uniform sampler2D tSkyBake;
+    uniform float uFastRefl;
+    in vec3 vWorldDir;
+    out vec4 fragColor;
+    void main() {
+      vec3 dir = normalize(vWorldDir);
+      float phi = atan(dir.x, -dir.z);
+      float elev = asin(clamp(dir.y, -1.0, 1.0));
+      float u = phi * 0.15915494309 + 0.5;
+      float v = clamp((elev + 0.15) / 1.72079632679, 0.002, 0.998);
+      vec3 skyCol = texture(tSkyBake, vec2(u, v)).rgb;
+      fragColor = vec4(skyCol, 1.0);
+    }
+  `;
+
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(260, 32, 20),
     new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
-      vertexShader,
-      fragmentShader,
+      vertexShader: displayVertexShader,
+      fragmentShader: displayFragmentShader,
       uniforms: {
-        uSunDir: CLOUD_SHADOW_UNIFORMS.uSunDir,
-        uTime: CLOUD_SHADOW_UNIFORMS.uTime,
-        uFastRefl: { value: 0.0 },
-        uIsMobile: { value: isMobileSky ? 1.0 : 0.0 },
-        uCloudCover: CLOUD_SHADOW_UNIFORMS.uCloudCover,
-        uRainbowStrength: { value: 0.0 }, // Clean photographic golden-afternoon sky by default (slider ready!)
+        tSkyBake: { value: bakeRT.texture },
+        uFastRefl,
+        uRainbowStrength,
       },
       side: THREE.BackSide,
       depthWrite: false,
@@ -417,7 +510,21 @@ export function createMeadowSkyDome(sunDir) {
   mesh.renderOrder = -1000;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
+
+  let skyFrame = 0;
+  let skyDirty = true;
+  mesh.markDirty = () => { skyDirty = true; };
   mesh.update = (dt) => { CLOUD_SHADOW_UNIFORMS.uTime.value += dt; };
+  mesh.renderBake = (renderer) => {
+    const f = skyFrame++;
+    if (!skyDirty && f !== 0 && (f % 20 !== 0)) return false;
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(bakeRT);
+    renderer.render(bakeScene, bakeCam);
+    renderer.setRenderTarget(prevTarget);
+    skyDirty = false;
+    return true;
+  };
   return mesh;
 }
 
@@ -479,7 +586,7 @@ export function createMeadowTerrain(sunDir) {
 
   const hazeCool = new THREE.Color('#8ab8e0'); // Crisp luminous azure aerial perspective
   const hazeWarm = new THREE.Color('#f0dec4'); // Soft sunlit horizon warmth
-  material.customProgramCacheKey = () => 'meadow-terrain-geology-v25';
+  material.customProgramCacheKey = () => 'meadow-terrain-geology-v26';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uWaterY = { value: WATER_LEVEL };
@@ -742,17 +849,6 @@ export function createMeadowTerrain(sunDir) {
           float distN = length(cameraPosition - vTerrainWorldPos);
           float mtnN  = max(smoothstep(50.0, 80.0, -vTerrainWorldPos.z), smoothstep(60.0, 90.0, distN)) * smoothstep(5.8, 9.8, vTerrainWorldPos.y);
           float sandM = 1.0 - smoothstep(0.02, 0.14, vTerrainWorldPos.y);
-          // True finite-difference 3-octave ridged-multifractal rocky micro-normal perturbation on mountain faces
-          vec2 slateMicroGrad = vec2(0.0);
-          if (mtnN > 0.01) {
-            float steepN = smoothstep(0.97, 0.80, normalize(vTerrainWorldNorm).y);
-            float eR = 0.65;
-            float rC = ridgedSlate3(vTerrainWorldPos) * 0.76 + ridgeGully(vTerrainWorldPos.xz * 0.30) * 0.24;
-            float rX = ridgedSlate3(vTerrainWorldPos + vec3(eR, 0.0, 0.0)) * 0.76 + ridgeGully((vTerrainWorldPos.xz + vec2(eR, 0.0)) * 0.30) * 0.24;
-            float rZ = ridgedSlate3(vTerrainWorldPos + vec3(0.0, 0.0, eR)) * 0.76 + ridgeGully((vTerrainWorldPos.xz + vec2(0.0, eR)) * 0.30) * 0.24;
-            float macroAmp = (0.65 + 1.55 * steepN) * (1.0 - smoothstep(160.0, 230.0, distN) * 0.22);
-            slateMicroGrad = clamp(vec2((rC - rX) / eR, (rC - rZ) / eR) * 4.20 * macroAmp, vec2(-0.78), vec2(0.78));
-          }
           // Distance-faded anisotropic grass-grain micro-normals erasing the mid-ground grass-to-hill seam
           float farHillN = smoothstep(26.0, 42.0, -vTerrainWorldPos.z) * (1.0 - mtnN * 0.85) * (1.0 - smoothstep(56.0, 88.0, distN) * 0.65);
           vec2 tuftMicroGrad = vec2(0.0);
@@ -763,10 +859,27 @@ export function createMeadowTerrain(sunDir) {
             float tz = sNoise(tp + vec2(0.0, 0.14)) * 0.55 + sNoise((tp + vec2(0.0, 0.14)) * 2.2 + vec2(2.1, -1.7)) * 0.45;
             tuftMicroGrad = vec2(tc - tx, tc - tz) * 0.72 * farHillN;
           }
-          vec2 landPert = mix(nGrass.xy * 0.38 + tuftMicroGrad, nHill.xy * 0.16 + slateMicroGrad, mtnN);
+          vec2 landPert = mix(nGrass.xy * 0.38 + tuftMicroGrad, nHill.xy * 0.16, mtnN);
           vec2 pert = mix(landPert, nSand.xy * 0.35, sandM);
           vec3 viewPert = (viewMatrix * vec4(pert.x, 0.0, pert.y, 0.0)).xyz;
           normal = normalize(normal + viewPert);
+          // Single-evaluation Mikkelsen screen-space dFdx/dFdy bump on mountain slate crags (3x faster than 3x finite-diff!)
+          if (mtnN > 0.01) {
+            float steepN = smoothstep(0.97, 0.80, normalize(vTerrainWorldNorm).y);
+            float rC = ridgedSlate3(vTerrainWorldPos) * 0.76 + ridgeGully(vTerrainWorldPos.xz * 0.30) * 0.24;
+            float macroAmp = (0.65 + 1.55 * steepN) * (1.0 - smoothstep(160.0, 230.0, distN) * 0.22) * mtnN;
+            vec3 dPosX = dFdx(-vViewPosition);
+            vec3 dPosY = dFdy(-vViewPosition);
+            float dHx = dFdx(rC);
+            float dHy = dFdy(rC);
+            vec3 r1 = cross(dPosY, normal);
+            vec3 r2 = cross(normal, dPosX);
+            float det = dot(dPosX, r1);
+            if (abs(det) > 1e-6) {
+              vec3 surfGrad = sign(det) * (dHx * r1 + dHy * r2);
+              normal = normalize(abs(det) * normal - surfGrad * (1.15 * macroAmp));
+            }
+          }
         }
       `)
       .replace('#include <lights_fragment_end>', /* glsl */ `
@@ -858,9 +971,9 @@ export function createMeadowPond(sunDir, renderer) {
   const isPortRt = vpW < vpH;
   const rtOffW = isMobileRt ? (isPortRt ? 256 : 320) : 512;
   const rtOffH = isMobileRt ? (isPortRt ? 384 : 180) : 288;
-  // Orientation-matched crisp planar reflection RT (>= 0.7x mobile viewport so oak reflections are razor-sharp!)
-  const reflW = isMobileRt ? (isPortRt ? Math.max(384, Math.round(vpW * 0.96)) : 512) : 896;
-  const reflH = isMobileRt ? (isPortRt ? Math.max(576, Math.round(vpH * 0.72)) : 384) : 504;
+  // Orientation-matched crisp planar reflection RT (360x540 mobile portrait, 640x360 desktop)
+  const reflW = isMobileRt ? (isPortRt ? 360 : 540) : 640;
+  const reflH = isMobileRt ? (isPortRt ? 540 : 360) : 360;
 
   const reflectTarget = new THREE.WebGLRenderTarget(reflW, reflH, {
     minFilter: THREE.LinearFilter,
@@ -1185,14 +1298,18 @@ export function createMeadowPond(sunDir, renderer) {
     return [clamp(u, 0.04, 0.96), clamp(v, 0.04, 0.96)];
   }
 
+  let simWakeTimer = 1.8; // Initial calm settle (~1.8s), then idle-sleep until tap/drag
+
   function addDropWorld(wx, wz, radiusMeters = 0.68, strength = -0.28) {
     if (!gpgpu) return;
+    simWakeTimer = Math.max(simWakeTimer, 4.5);
     const [u, v] = worldToSimUv(wx, wz);
     gpgpu.addDrop(u, v, radiusMeters, strength);
   }
 
   function addWakeWorld(x0, z0, x1, z1, strength = -0.15, radiusMeters = 0.34) {
     if (!gpgpu) return;
+    simWakeTimer = Math.max(simWakeTimer, 4.5);
     const [u0, v0] = worldToSimUv(x0, z0);
     const [u1, v1] = worldToSimUv(x1, z1);
     gpgpu.addCapsuleWake(u0, v0, u1, v1, radiusMeters, strength);
@@ -1244,6 +1361,7 @@ export function createMeadowPond(sunDir, renderer) {
   const causLightVec = new THREE.Vector3();
   if (gpgpu) {
     addDropWorld(-6.2, -10.2, 0.48, -0.018);
+    simWakeTimer = 1.8;
     for (let s = 0; s < 5; s++) gpgpu.step();
     gpgpu.updateNormals();
     if (causticsGen) {
@@ -1254,16 +1372,21 @@ export function createMeadowPond(sunDir, renderer) {
 
   const lookDir = new THREE.Vector3();
   const targetPt = new THREE.Vector3();
+  const lastCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
+  const lastCamQuat = new THREE.Quaternion();
+  let lastCamFov = -1;
   let reflFrame = 0;
   let causFrame = 0;
   let reflectExclude = null;
   let skyReflUniform = null;
 
-  mesh.update = (rend, scene, camera, dt) => {
+  mesh.update = (rend, scene, camera, dt, skyRefreshed = false) => {
     material.uniforms.uTime.value += dt;
     updateSpray(dt);
 
-    if (gpgpu) {
+    // Idle-sleep governor: pause GPGPU PDE + caustics when calm, wake instantaneously on tap/drag!
+    if (gpgpu && simWakeTimer > 0) {
+      simWakeTimer = Math.max(0, simWakeTimer - dt);
       const stepped = gpgpu.advance(dt);
       material.uniforms.uWaterSim.value = gpgpu.getTexture();
       if (stepped && causticsGen && ((causFrame++ & 1) === 0)) {
@@ -1275,9 +1398,20 @@ export function createMeadowPond(sunDir, renderer) {
     }
 
     const fIdx = reflFrame++;
-    const stepMod = isMobileRt ? 4 : 2;
-    const doRefract = (fIdx === 0) || (fIdx % stepMod === 0);
-    const doReflect = (fIdx === 0) || (fIdx % stepMod === (stepMod >> 1));
+    const camMoved = (fIdx === 0)
+      || (camera.position.distanceToSquared(lastCamPos) > 1e-6)
+      || (Math.abs(1.0 - Math.abs(camera.quaternion.dot(lastCamQuat))) > 1e-6)
+      || (Math.abs(camera.fov - lastCamFov) > 1e-4);
+    if (camMoved) {
+      lastCamPos.copy(camera.position);
+      lastCamQuat.copy(camera.quaternion);
+      lastCamFov = camera.fov;
+    }
+
+    // 0 full-scene refraction re-renders while camera is stationary/locked
+    const doRefract = (fIdx === 0) || camMoved;
+    // Re-render reflection only on frame 0, when camera moves, or when baked sky refreshes
+    const doReflect = (fIdx === 0) || camMoved || !!skyRefreshed;
 
     if (doRefract) {
       mesh.visible = false;
@@ -1320,6 +1454,7 @@ export function createMeadowPond(sunDir, renderer) {
     addDropWorld,
     addWakeWorld,
     spawnSpray,
+    isSimAwake: () => simWakeTimer > 0,
     setReflectExclude: (obj) => { reflectExclude = obj; },
     setSkyReflUniform: (u) => { skyReflUniform = u; },
   };
