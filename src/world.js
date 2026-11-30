@@ -295,7 +295,7 @@ export function createMeadowSkyDome(sunDir) {
         float marchLen = rawLen / (1.0 + rawLen / 28000.0);
         if (marchLen > 10.0) {
           bool isFast = uFastRefl > 0.5;
-          int STEPS = isFast ? 8 : (uIsMobile > 0.5 ? 20 : 40);
+          int STEPS = isFast ? 8 : (uIsMobile > 0.5 ? 16 : 40);
           float stepLen = marchLen / float(STEPS);
           float tMax = tStart + marchLen;
 
@@ -517,7 +517,8 @@ export function createMeadowSkyDome(sunDir) {
   mesh.update = (dt) => { CLOUD_SHADOW_UNIFORMS.uTime.value += dt; };
   mesh.renderBake = (renderer) => {
     const f = skyFrame++;
-    if (!skyDirty && f !== 0 && (f % 75 !== 0)) return false;
+    const bakeInterval = isMobileSky ? 120 : 75;
+    if (!skyDirty && f !== 0 && (f % bakeInterval !== 0)) return false;
     const wasDirty = skyDirty;
     const prevTarget = renderer.getRenderTarget();
     renderer.setRenderTarget(bakeRT);
@@ -587,7 +588,8 @@ export function createMeadowTerrain(sunDir) {
 
   const hazeCool = new THREE.Color('#8ab8e0'); // Crisp luminous azure aerial perspective
   const hazeWarm = new THREE.Color('#f0dec4'); // Soft sunlit horizon warmth
-  material.customProgramCacheKey = () => 'meadow-terrain-geology-v27';
+  const isMobileTerr = (typeof window !== 'undefined') && (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520);
+  material.customProgramCacheKey = () => 'meadow-terrain-geology-v28';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uWaterY = { value: WATER_LEVEL };
@@ -603,6 +605,7 @@ export function createMeadowTerrain(sunDir) {
     shader.uniforms.uSandDiff = { value: REAL_SCANS.shoreSandDiff };
     shader.uniforms.uSandNor = { value: REAL_SCANS.shoreSandNor };
     shader.uniforms.uBedDiff = { value: REAL_SCANS.pondBedDiff };
+    shader.uniforms.uIsMobile = { value: isMobileTerr ? 1.0 : 0.0 };
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNorm;\nvarying float vTerrainCloudShadow;\n${CLOUD_SHADOW_GLSL}`)
@@ -622,6 +625,7 @@ export function createMeadowTerrain(sunDir) {
         uniform sampler2D uSandDiff;
         uniform sampler2D uSandNor;
         uniform sampler2D uBedDiff;
+        uniform float uIsMobile;
         varying vec3 vTerrainWorldPos;
         varying vec3 vTerrainWorldNorm;
         varying float vTerrainCloudShadow;
@@ -680,16 +684,15 @@ export function createMeadowTerrain(sunDir) {
           vec2 uvA = vTerrainWorldPos.xz * 0.42;
           vec2 uvB = (mat2(0.80, -0.60, 0.60, 0.80) * vTerrainWorldPos.xz) * 0.72 + vec2(2.7, 1.3);
           float blend = smoothstep(0.25, 0.75, sNoise(vTerrainWorldPos.xz * 0.11));
-          vec3 grassScan = mix(texture2D(uGrassDiff, uvA).rgb, texture2D(uGrassDiff, uvB).rgb, blend);
-          vec3 hillScan  = texture2D(uHillDiff, vTerrainWorldPos.xz * 0.095).rgb;
-          vec3 sandScan  = texture2D(uSandDiff, vTerrainWorldPos.xz * 0.55).rgb;
-          vec3 bedScan   = texture2D(uBedDiff, vTerrainWorldPos.xz * 0.68).rgb;
-
           float distCam = length(cameraPosition - vTerrainWorldPos);
           float elev = vTerrainWorldPos.y;
           float fellElevGate = smoothstep(6.2, 10.6, elev);
           float fellDistGate = smoothstep(54.0, 76.0, distCam);
           float farMix = fellDistGate * fellElevGate;
+
+          vec3 grassScan = mix(texture2D(uGrassDiff, uvA).rgb, texture2D(uGrassDiff, uvB).rgb, blend);
+          vec3 hillScan  = (farMix > 0.01) ? texture2D(uHillDiff, vTerrainWorldPos.xz * 0.095).rgb : grassScan;
+          vec3 bedScan   = (elev < uWaterY + 0.55) ? texture2D(uBedDiff, vTerrainWorldPos.xz * 0.68).rgb : vec3(0.08);
           vec3 meadowTex = mix(grassScan, hillScan, farMix * 0.24);
 
           // Fine-frequency meadow turf grain (gently distance-attenuated so mid-hills stay smooth & speckle-free)
@@ -842,16 +845,16 @@ export function createMeadowTerrain(sunDir) {
       .replace('#include <normal_fragment_maps>', /* glsl */ `
         #include <normal_fragment_maps>
         {
-          vec3 nGrass = texture2D(uGrassNor, vTerrainWorldPos.xz * 0.42).xyz * 2.0 - 1.0;
-          vec3 nHill  = texture2D(uHillNor,  vTerrainWorldPos.xz * 0.14).xyz * 2.0 - 1.0;
-          vec3 nSand  = texture2D(uSandNor,  vTerrainWorldPos.xz * 0.55).xyz * 2.0 - 1.0;
           float distN = length(cameraPosition - vTerrainWorldPos);
           float mtnN  = max(smoothstep(50.0, 80.0, -vTerrainWorldPos.z), smoothstep(60.0, 90.0, distN)) * smoothstep(5.8, 9.8, vTerrainWorldPos.y);
           float sandM = 1.0 - smoothstep(0.02, 0.14, vTerrainWorldPos.y);
+          vec3 nGrass = texture2D(uGrassNor, vTerrainWorldPos.xz * 0.42).xyz * 2.0 - 1.0;
+          vec3 nHill  = (mtnN > 0.01) ? (texture2D(uHillNor,  vTerrainWorldPos.xz * 0.14).xyz * 2.0 - 1.0) : vec3(0.0, 0.0, 1.0);
+          vec3 nSand  = (sandM > 0.01) ? (texture2D(uSandNor,  vTerrainWorldPos.xz * 0.55).xyz * 2.0 - 1.0) : vec3(0.0, 0.0, 1.0);
           // Distance-faded anisotropic grass-grain micro-normals erasing the mid-ground grass-to-hill seam
           float farHillN = smoothstep(26.0, 42.0, -vTerrainWorldPos.z) * (1.0 - mtnN * 0.85) * (1.0 - smoothstep(56.0, 88.0, distN) * 0.65);
           vec2 tuftMicroGrad = vec2(0.0);
-          if (farHillN > 0.01) {
+          if (uIsMobile < 0.5 && farHillN > 0.01) {
             vec2 tp = vec2(vTerrainWorldPos.x * 11.5, vTerrainWorldPos.z * 5.8);
             float tc = sNoise(tp) * 0.55 + sNoise(tp * 2.2 + vec2(2.1, -1.7)) * 0.45;
             float tx = sNoise(tp + vec2(0.20, 0.0)) * 0.55 + sNoise((tp + vec2(0.20, 0.0)) * 2.2 + vec2(2.1, -1.7)) * 0.45;
@@ -1376,6 +1379,8 @@ export function createMeadowPond(sunDir, renderer) {
   let lastCamFov = -1;
   let reflFrame = 0;
   let causFrame = 0;
+  let refractDirty = true;
+  let reflectDirty = true;
   let reflectExclude = null;
   let skyReflUniform = null;
 
@@ -1398,22 +1403,25 @@ export function createMeadowPond(sunDir, renderer) {
 
     const fIdx = reflFrame++;
     const camMoved = (fIdx === 0)
-      || (camera.position.distanceToSquared(lastCamPos) > 1e-6)
-      || (Math.abs(1.0 - Math.abs(camera.quaternion.dot(lastCamQuat))) > 1e-6)
+      || (camera.position.distanceToSquared(lastCamPos) > 1e-4)
+      || (Math.abs(1.0 - Math.abs(camera.quaternion.dot(lastCamQuat))) > 1e-5)
       || (Math.abs(camera.fov - lastCamFov) > 1e-4);
     if (camMoved) {
       lastCamPos.copy(camera.position);
       lastCamQuat.copy(camera.quaternion);
       lastCamFov = camera.fov;
+      refractDirty = true;
+      reflectDirty = true;
     }
 
-    // 0 full-scene refraction re-renders while camera is stationary/locked
-    const doRefract = (fIdx === 0) || camMoved;
-    // Re-render reflection only on frame 0, when camera moves, or when baked sky refreshes
-    const doReflect = (fIdx === 0) || camMoved || !!skyRefreshed;
+    // 0 full-scene refraction/reflection re-renders while camera is stationary/locked; on mobile throttle continuous motion to every 3rd frame
+    const doRefract = (fIdx === 0) || (refractDirty && (!isMobileRt || (fIdx % 3 === 0)));
+    const doReflect = (fIdx === 0) || !!skyRefreshed || (reflectDirty && (!isMobileRt || (fIdx % 3 === 0)));
 
     if (doRefract) {
+      refractDirty = false;
       mesh.visible = false;
+      if (reflectExclude) reflectExclude.visible = false;
       if (skyReflUniform) skyReflUniform.value = 1.0;
       const prevTargetRefr = rend.getRenderTarget();
       rend.setRenderTarget(refractTarget);
@@ -1421,8 +1429,11 @@ export function createMeadowPond(sunDir, renderer) {
       rend.render(scene, camera);
       rend.setRenderTarget(prevTargetRefr);
       if (skyReflUniform) skyReflUniform.value = 0.0;
+      if (reflectExclude) reflectExclude.visible = true;
       mesh.visible = true;
     }
+
+    if (doReflect) reflectDirty = false;
 
     if (!doReflect) return;
     reflectCam.copy(camera);
