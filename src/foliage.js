@@ -287,8 +287,8 @@ function createDenseGrassTuftTexture() {
 // 4. REAL-DATA GRASS & FLORA SHADER (SELF-SHADOW AO + HONEY-AMBER SSS + CLOUD SHADOWS)
 // =========================================================================
 function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUniforms, cacheTag, opts = {}) {
-  const { hScale = 0.34, hazeStart = 56.0, hazeEnd = 165.0, hazeMax = 0.66, petalShading = false, fadeFarDist = false, meadowMacroField = false, taperFarHill = false } = opts;
-  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v22-${cacheTag}`;
+  const { hScale = 0.34, hazeStart = 56.0, hazeEnd = 165.0, hazeMax = 0.66, petalShading = false, fadeFarDist = false, meadowMacroField = false, taperFarHill = false, topDownSplay = false } = opts;
+  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v23-${cacheTag}`;
   const hazeColor = new THREE.Color('#b8d8f0');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -304,7 +304,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
     shader.uniforms.uHazeParams = { value: new THREE.Vector3(hazeStart, hazeEnd, hazeMax) };
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nuniform float uTime;\nuniform float uWindAmp;\nuniform float uHScale;\nvarying vec3 vFolWorldPos;\nvarying vec3 vFolWorldNorm;\nvarying float vFolH;\nvarying float vPetalFade;\nvarying float vOakAO;\nvarying vec3 vMacroTint;\nvarying float vHillTaper;\n${OAK_CONTACT_AO_GLSL}\nfloat mfHash(vec2 p){vec3 a=fract(vec3(p.xyx)*vec3(0.1031,0.1030,0.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}\nfloat mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return mix(mix(mfHash(i),mfHash(i+vec2(1.0,0.0)),u.x),mix(mfHash(i+vec2(0.0,1.0)),mfHash(i+vec2(1.0,1.0)),u.x),u.y);}`)
+      .replace('#include <common>', `#include <common>\nuniform float uTime;\nuniform float uWindAmp;\nuniform float uHScale;\nvarying vec3 vFolWorldPos;\nvarying vec3 vFolWorldNorm;\nvarying float vFolH;\nvarying float vPetalFade;\nvarying float vOakAO;\nvarying vec3 vMacroTint;\nvarying float vHillTaper;\nvarying float vCloudShadow;\n${CLOUD_SHADOW_GLSL}\n${OAK_CONTACT_AO_GLSL}\nfloat mfHash(vec2 p){vec3 a=fract(vec3(p.xyx)*vec3(0.1031,0.1030,0.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}\nfloat mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return mix(mix(mfHash(i),mfHash(i+vec2(1.0,0.0)),u.x),mix(mfHash(i+vec2(0.0,1.0)),mfHash(i+vec2(1.0,1.0)),u.x),u.y);}`)
       .replace('#include <begin_vertex>', /* glsl */ `
         #include <begin_vertex>
         vFolH = clamp((position.y + 0.08) / uHScale, 0.0, 1.0);
@@ -312,6 +312,16 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
         float camInstDist = length(cameraPosition - instOrigin);
         vPetalFade = ${fadeFarDist ? '(1.0 - smoothstep(16.0, 34.0, camInstDist)) * smoothstep(5.4, 6.8, camInstDist)' : '1.0'};
         vOakAO = ${petalShading ? '1.0' : 'getOakTrunkContactAO(instOrigin)'};
+        vCloudShadow = getVolumetricCloudShadow(instOrigin);
+        ${topDownSplay ? `vec3 toCam = normalize(cameraPosition - instOrigin);
+        float topDown = smoothstep(0.32, 0.82, toCam.y);
+        if (topDown > 0.001 && vFolH > 0.1) {
+          float rLen = length(transformed.xz);
+          vec2 rDir = rLen > 0.001 ? transformed.xz / rLen : vec2(0.0, 1.0);
+          float splayMask = smoothstep(0.10, 0.95, vFolH) * topDown;
+          transformed.xz += rDir * (0.28 * splayMask);
+          transformed.y *= mix(1.0, 0.78, splayMask * 0.65);
+        }` : ''}
         ${fadeFarDist ? 'transformed *= vPetalFade;' : ''}
         ${taperFarHill ? 'float instJit = (mfHash(instOrigin.xz * 0.73 + vec2(11.3, -7.1)) - 0.5) * 14.0; float contourWave = (mfNoise(instOrigin.xz * 0.045) - 0.5) * 9.0; float hillTaper = 1.0 - smoothstep(52.0, 70.0, -instOrigin.z + instJit + contourWave); vHillTaper = hillTaper; if (hillTaper < 0.025) { transformed = vec3(0.0); } else { transformed.y *= hillTaper; transformed.xz *= mix(0.15, 1.0, sqrt(hillTaper)); }' : 'vHillTaper = 1.0;'}
         float gustWave = sin(uTime * 1.45 + dot(instOrigin.xz, vec2(0.22, 0.16))) * 0.65
@@ -368,7 +378,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
         varying float vOakAO;
         varying vec3 vMacroTint;
         varying float vHillTaper;
-        ${CLOUD_SHADOW_GLSL}
+        varying float vCloudShadow;
       `)
       .replace('#include <map_fragment>', /* glsl */ `
         ${fadeFarDist ? 'if (vPetalFade < 0.04) discard;' : ''}
@@ -387,7 +397,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
         ${petalShading ? '' : 'selfAO = mix(selfAO, 1.24, farTuftLift * 0.96);'}
         vec3 rootCoolTint = mix(${petalShading ? 'vec3(0.70, 0.74, 0.84)' : 'vec3(0.78, 0.89, 0.82)'}, vec3(1.0), smoothstep(0.0, 0.50, vFolH));
         ${petalShading ? '' : 'rootCoolTint = mix(rootCoolTint, vec3(1.02, 1.03, 0.96), farTuftLift);'}
-        float cSh = getVolumetricCloudShadow(vFolWorldPos);
+        float cSh = vCloudShadow;
         ${petalShading ? 'float pLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); diffuseColor.rgb = mix(vec3(pLuma), diffuseColor.rgb, 0.83);' : ''}
         diffuseColor.rgb *= selfAO * rootCoolTint * mix(vec3(0.84, 0.90, 0.96), vec3(1.0), cSh) * vMacroTint;
         ${petalShading ? '' : `if (farTuftLift > 0.005) {
@@ -410,7 +420,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
 
           vec3 fV2 = normalize(cameraPosition - vFolWorldPos);
           vec3 fN2 = normalize(vFolWorldNorm);
-          float cSh2 = getVolumetricCloudShadow(vFolWorldPos);
+          float cSh2 = vCloudShadow;
           float sunDot2 = clamp(dot(fN2, uSunDir), 0.0, 1.0);
           float wrapL2 = max(dot(fN2, uSunDir) * 0.65 + 0.35, 0.0);
           float backL2 = pow(clamp(dot(fV2, -uSunDir), 0.0, 1.0), ${petalShading ? '2.0' : '2.4'}) * smoothstep(0.05, 0.88, wrapL2);
@@ -541,18 +551,17 @@ function buildDenseTuftClusterGeo(widthScale = 1.0) {
   const positions = [], normals = [], uvs = [], indices = [];
   const rng = createRng(33409);
 
-  // 2 wide curved outward-leaning crossed cards: 2 cards x 4 tris = 8 tris/cluster (50% more instances in same budget!)
-  const cardCount = 2;
-  const cardWidth = 1.38 * widthScale;
+  // 3 outward-curving splayed cards at 120 deg (3 cards x 4 tris = 12 tris/cluster) -> organic radial rosette from above
+  const cardCount = 3;
+  const cardWidth = 1.48 * widthScale;
   for (let c = 0; c < cardCount; c++) {
-    const ang = (c / cardCount) * Math.PI + (rng() - 0.5) * 0.22;
+    const ang = (c / cardCount) * Math.PI * 2.0 + (rng() - 0.5) * 0.26;
     const tx = Math.cos(ang), tz = Math.sin(ang);     // along card width
     const nx = -tz, nz = tx;                          // outward normal of card
-    const leanSign = c % 2 === 0 ? 1.0 : -1.0;
     const h = 0.50 + rng() * 0.16;                    // 0.50-0.66m height
-    const curveOut = (0.14 + rng() * 0.08) * leanSign;
-    const ox = nx * (0.04 * leanSign);
-    const oz = nz * (0.04 * leanSign);
+    const curveOut = 0.22 + rng() * 0.10;
+    const ox = nx * (0.07 + rng() * 0.04);
+    const oz = nz * (0.07 + rng() * 0.04);
 
     const hw0 = cardWidth * 0.50;
     const hw1 = cardWidth * 0.53;
@@ -769,6 +778,8 @@ function buildShoreCobbleGeo() {
 export function createMeadowFoliage(sunDir, windUniforms) {
   const isMobileDev = (typeof window !== 'undefined') && (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520);
   const group = new THREE.Group();
+  group.matrixAutoUpdate = false;
+  group.updateMatrix();
   const rng = createRng(73109);
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();
@@ -870,7 +881,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.16 : 1.0);
   const tuftMat = new THREE.MeshStandardMaterial({
     map: tuftTex,
-    alphaTest: 0.30,
+    alphaTest: 0.36,
     roughness: 0.86,
     metalness: 0.0,
     side: THREE.DoubleSide,
@@ -882,6 +893,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     hazeMax: 0.52,
     meadowMacroField: true,
     taperFarHill: true,
+    topDownSplay: true,
   });
 
   function getTerrainSlope(x, z) {
@@ -900,7 +912,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     return true;
   }
 
-  const TARGET_TUFTS = isMobileDev ? 9200 : 13000;
+  const TARGET_TUFTS = isMobileDev ? 5900 : 8500;
   const hillGrassSpots = [];
 
   // Pass 1: Isotropic 2D R2 quasirandom (plastic-constant) low-discrepancy scatter carpeting
