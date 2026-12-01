@@ -397,16 +397,20 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
     normalMode = 'up', // 'up' | 'vfold3d' | 'tuft2d' | 'petal'
     softScanMap = false,
     lodFadeOut = null, // [startDist, endDist] for Tier-1 near 3D grass
+    lodOutJit = null,  // jitter span (e.g. 0.90 = +/-0.45m)
+    ringAIn = null,    // [startDist, endDist, ringAPatchSize, ringAFwdBiasMul] for Ring-B fade-in outside Ring-A
     lodFadeIn = null,  // [startDist, endDist] for Tier-2 2D cutout tufts
     cameraSmartLod3D = false,
     patchSize = 24.0,
+    fwdBiasMul = 0.42,
     terrainDataTex = null,
     bladeViewFatten = false,
     mobileDistComp = false,
+    isLambertMobile = false,
     isMobile = false,
   } = opts;
 
-  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v41-wide3d-${cacheTag}-${isMobile ? 'm' : 'd'}`;
+  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v43-trick3d-${cacheTag}-${isMobile ? 'm' : 'd'}`;
   const hazeColor = new THREE.Color('#b8d8f0');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -426,14 +430,30 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
     }
     if (cameraSmartLod3D || lodFadeOut || lodFadeIn) {
       shader.uniforms.uPatchSize = { value: patchSize };
+      shader.uniforms.uFwdBiasMul = { value: fwdBiasMul };
+    }
+    if (cameraSmartLod3D) {
+      const jitSpanVal = lodOutJit !== null ? lodOutJit : (isMobile ? 0.90 : 1.20);
+      shader.uniforms.uLodOut = { value: new THREE.Vector3(lodFadeOut ? lodFadeOut[0] : 99.0, lodFadeOut ? lodFadeOut[1] : 100.0, jitSpanVal) };
+      shader.uniforms.uRingAIn = { value: ringAIn ? new THREE.Vector4(ringAIn[0], ringAIn[1], ringAIn[2], ringAIn[3]) : new THREE.Vector4(-1.0, -1.0, 1.0, 0.36) };
+      shader.uniforms.uRingAInJit = { value: isMobile ? 0.70 : 0.90 };
     }
 
     const lodJitSpan = isMobile ? '1.2' : '1.6';
     const lodOutCode = lodFadeOut
       ? (cameraSmartLod3D
-        ? `float lodJitOut = (mfHash(wrappedXZ * 1.13 + vec2(7.3, -4.1)) - 0.5) * ${lodJitSpan};
-           float lodOutScale = 1.0 - smoothstep(${lodFadeOut[0].toFixed(2)}, ${lodFadeOut[1].toFixed(2)}, patchDistXZ + lodJitOut);
-           if (smartCulled || lodOutScale < 0.02) { transformed = vec3(0.0); } else { transformed.y *= (0.50 + 0.50 * shoreTaper) * lodOutScale; transformed.xz *= (0.68 + 0.32 * shoreTaper) * mix(0.35, 1.0, sqrt(lodOutScale)); }`
+        ? `float lodJitOut = (mfHash(wrappedXZ * 1.13 + vec2(7.3, -4.1)) - 0.5) * uLodOut.z;
+           float lodOutScale = 1.0 - smoothstep(uLodOut.x, uLodOut.y, patchDistXZ + lodJitOut);
+           float ringBInScale = 1.0;
+           if (uRingAIn.x >= 0.0) {
+             float ringAFwdBias = smoothstep(0.15, 0.70, horizLen) * (uRingAIn.z * uRingAIn.w);
+             vec2 ringACenterXZ = cameraPosition.xz + camFwdXZ * ringAFwdBias;
+             float ringADistXZ = length(wrappedXZ - ringACenterXZ);
+             float lodJitInB = (mfHash(wrappedXZ * 1.13 + vec2(7.3, -4.1)) - 0.5) * uRingAInJit;
+             ringBInScale = smoothstep(uRingAIn.x, uRingAIn.y, ringADistXZ + lodJitInB);
+           }
+           float clipScale = lodOutScale * ringBInScale;
+           if (smartCulled || behindCamCulled || clipScale < 0.02) { transformed = vec3(0.0); } else { transformed.y *= (0.50 + 0.50 * shoreTaper) * clipScale; transformed.xz *= (0.68 + 0.32 * shoreTaper) * mix(0.35, 1.0, sqrt(clipScale)); }`
         : `float lodJitOut = (mfHash(instOrigin.xz * 1.13 + vec2(7.3, -4.1)) - 0.5) * ${lodJitSpan};
            float lodOutScale = 1.0 - smoothstep(${lodFadeOut[0].toFixed(2)}, ${lodFadeOut[1].toFixed(2)}, patchDistXZ + lodJitOut);
            if (lodOutScale < 0.02) { transformed = vec3(0.0); } else { transformed.y *= lodOutScale; transformed.xz *= mix(0.35, 1.0, sqrt(lodOutScale)); }`)
@@ -442,7 +462,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
     const lodInCode = lodFadeIn
       ? `float lodJitIn = (mfHash(instOrigin.xz * 1.13 + vec2(7.3, -4.1)) - 0.5) * ${lodJitSpan};
          float t2Ramp = smoothstep(${lodFadeIn[0].toFixed(2)}, ${lodFadeIn[1].toFixed(2)}, patchDistXZ + lodJitIn);
-         if (t2Ramp < 0.02) { transformed = vec3(0.0); } else { transformed.y *= t2Ramp; transformed.xz *= mix(0.35, 1.0, sqrt(t2Ramp)); }`
+         if (behindCamCulled || t2Ramp < 0.02) { transformed = vec3(0.0); } else { transformed.y *= t2Ramp; transformed.xz *= mix(0.35, 1.0, sqrt(t2Ramp)); }`
       : '';
 
     let worldNormExpr = 'vec3(0.0, 1.0, 0.0)';
@@ -490,11 +510,13 @@ normal = normalize((viewMatrix * vec4(folShadeN, 0.0)).xyz);`;
 uniform float uTime;
 uniform float uWindAmp;
 uniform float uHScale;
-${cameraSmartLod3D ? 'uniform sampler2D uTerrainMap;\n' : ''}${(cameraSmartLod3D || lodFadeOut || lodFadeIn) ? 'uniform float uPatchSize;' : ''}
+${cameraSmartLod3D ? 'uniform sampler2D uTerrainMap;\nuniform vec3 uLodOut;\nuniform vec4 uRingAIn;\nuniform float uRingAInJit;\n' : ''}${(cameraSmartLod3D || lodFadeOut || lodFadeIn) ? 'uniform float uPatchSize;\nuniform float uFwdBiasMul;' : ''}
+${isLambertMobile ? 'uniform vec3 uSunDir;\nvarying float vOakCanopySun;' : ''}
 ${bladeViewFatten ? 'attribute float aBladeSide;\nattribute vec2 aBladeAxis;' : ''}
 varying vec3 vFolWorldPos;
 varying vec3 vFolWorldNorm;
 varying float vFolH;
+varying float vFolU;
 varying float vPetalFade;
 varying float vOakAO;
 varying vec3 vMacroTint;
@@ -502,15 +524,45 @@ varying float vHillTaper;
 varying float vCloudShadow;
 ${CLOUD_SHADOW_GLSL}
 ${OAK_CONTACT_AO_GLSL}
+${isLambertMobile ? `float getMobileOakCanopySun(vec3 wp, vec3 L) {
+  if (wp.z < -34.0 || wp.z > 22.0) return 1.0;
+  vec2 sProj = -L.xz / max(L.y, 0.28);
+  const vec4 oaksM[10] = vec4[10](
+    vec4(-18.8,  5.2, 4.4, 6.2),
+    vec4(-20.5, 13.5, 4.8, 6.6),
+    vec4(-16.4, -6.8, 3.8, 5.4),
+    vec4(-12.6,-14.2, 3.1, 4.6),
+    vec4( -2.6,-19.4, 3.9, 5.4),
+    vec4( 12.8,-13.2, 4.1, 5.8),
+    vec4( 17.4, -9.0, 3.4, 4.8),
+    vec4( 15.6,  5.8, 4.0, 6.0),
+    vec4( 22.5,-22.5, 3.0, 4.4),
+    vec4( 26.5,-20.4, 3.1, 4.6)
+  );
+  float sunVis = 1.0;
+  for (int i = 0; i < 10; i++) {
+    vec2 cPos = oaksM[i].xy;
+    float r = oaksM[i].z;
+    float h = oaksM[i].w;
+    vec2 pC = cPos + sProj * h;
+    float dCast = length(wp.xz - pC);
+    float occCast = 1.0 - smoothstep(r * 0.55, r * 1.45, dCast);
+    float dUnder = length(wp.xz - cPos);
+    float occUnder = (1.0 - smoothstep(r * 0.45, r * 1.25, dUnder)) * 0.65;
+    sunVis *= (1.0 - max(occCast * 0.78, occUnder));
+  }
+  return clamp(sunVis, 0.22, 1.0);
+}` : ''}
 float mfHash(vec2 p){vec3 a=fract(vec3(p.xyx)*vec3(0.1031,0.1030,0.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
 float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return mix(mix(mfHash(i),mfHash(i+vec2(1.0,0.0)),u.x),mix(mfHash(i+vec2(0.0,1.0)),mfHash(i+vec2(1.0,1.0)),u.x),u.y);}`)
       .replace('#include <begin_vertex>', /* glsl */ `
         #include <begin_vertex>
         vFolH = clamp((position.y + ${bladeViewFatten ? '0.10' : '0.06'}) / uHScale, 0.0, 1.0);
+        vFolU = uv.x;
         ${(cameraSmartLod3D || lodFadeOut || lodFadeIn) ? `vec3 camFwd = vec3(-viewMatrix[0][2], -viewMatrix[1][2], -viewMatrix[2][2]);
         float horizLen = length(camFwd.xz);
         vec2 camFwdXZ = horizLen > 1e-4 ? (camFwd.xz / horizLen) : vec2(0.0, -1.0);
-        float fwdBias = smoothstep(0.15, 0.70, horizLen) * (uPatchSize * 0.42);
+        float fwdBias = smoothstep(0.15, 0.70, horizLen) * (uPatchSize * uFwdBiasMul);
         vec2 patchCenterXZ = cameraPosition.xz + camFwdXZ * fwdBias;` : ''}
         ${cameraSmartLod3D ? `vec2 baseXZ = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz;
         vec2 wrappedXZ = baseXZ + floor((patchCenterXZ - baseXZ) / uPatchSize + 0.5) * uPatchSize;
@@ -526,6 +578,9 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
         float shoreTaper = smoothstep(0.14, 0.48, pondSd);` : `vec3 instOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         float camInstDist = length(cameraPosition - instOrigin);
         ${(lodFadeOut || lodFadeIn) ? 'float patchDistXZ = length(instOrigin.xz - patchCenterXZ);' : ''}`}
+        ${(cameraSmartLod3D || lodFadeOut || lodFadeIn) ? `vec2 toInstXZ = instOrigin.xz - cameraPosition.xz;
+        float camInstDistXZ = length(toInstXZ);
+        bool behindCamCulled = (horizLen > 0.35) && (camInstDistXZ > 2.2) && (dot(toInstXZ / max(camInstDistXZ, 1e-4), camFwdXZ) < -0.32);` : ''}
         ${bladeViewFatten ? `{
           // Ghost of Tsushima view-space edge-on blade fattening: keeps every 3D blade unbroken & curvy from every angle!
           vec3 bladeRootSideW = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * vec3(aBladeAxis.x, 0.0, aBladeAxis.y));
@@ -552,6 +607,7 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
         }` : ''}
         vPetalFade = ${fadeFarDist ? '(1.0 - smoothstep(16.0, 34.0, camInstDist)) * smoothstep(5.4, 6.8, camInstDist)' : '1.0'};
         vOakAO = ${petalShading ? '1.0' : 'getOakTrunkContactAO(instOrigin)'};
+        ${isLambertMobile ? 'vOakCanopySun = getMobileOakCanopySun(instOrigin, normalize(uSunDir));' : ''}
         vCloudShadow = getVolumetricCloudShadow(instOrigin);
         ${grazingFix ? `vec3 viewDirInst = normalize(cameraPosition - instOrigin);
         float topDownAmt = smoothstep(0.32, 0.82, abs(viewDirInst.y));
@@ -589,26 +645,27 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
         ${lodOutCode}
         ${lodInCode}
         ${taperFarHill ? 'float instJit = (mfHash(instOrigin.xz * 0.73 + vec2(11.3, -7.1)) - 0.5) * 14.0; float contourWave = (mfNoise(instOrigin.xz * 0.045) - 0.5) * 9.0; float hillTaper = 1.0 - smoothstep(56.0, 74.0, -instOrigin.z + instJit + contourWave); vHillTaper = hillTaper; if (hillTaper < 0.025) { transformed = vec3(0.0); } else { transformed.y *= hillTaper; transformed.xz *= mix(0.15, 1.0, sqrt(hillTaper)); }' : 'vHillTaper = 1.0;'}
-        float bend = pow(max(vFolH, 0.0), 1.45);
-        ${cameraSmartLod3D ? `{
-          // Gentle progressive world-space 2D flow-field sweep (0.18..0.25m mobile / 0.20..0.28m desktop * pow(vFolH, 1.45)) for silky continuous arcs with zero elbows!
-          float flowAngW = mfNoise(instOrigin.xz * 0.16) * 6.2831853
-                         + (mfNoise(instOrigin.xz * 0.40 + vec2(4.1, -2.7)) - 0.5) * 0.85;
-          vec2 flowDirW = vec2(cos(flowAngW), sin(flowAngW));
-          vec3 localFlow = transpose(mat3(instanceMatrix)) * vec3(flowDirW.x, 0.0, flowDirW.y);
-          localFlow.y = 0.0;
-          float lfLen = length(localFlow);
-          vec2 localFlowDir = lfLen > 0.001 ? (localFlow.xz / lfLen) : flowDirW;
-          float flowSweep = mix(${isMobile ? '0.18, 0.25' : '0.20, 0.28'}, mfHash(instOrigin.xz * 1.9 + vec2(2.3, -5.7)));
-          transformed.xz += localFlowDir * (flowSweep * bend);
-          transformed.y -= flowSweep * 0.08 * bend;
-        }` : ''}
-        float gustWave = sin(uTime * 1.45 + dot(instOrigin.xz, vec2(0.22, 0.16))) * 0.65
-                       + sin(uTime * 2.35 + dot(instOrigin.xz, vec2(0.54, -0.38)) + position.x * 1.4) * 0.35;
-        float amp = (0.12 + uWindAmp * 1.25) * bend;
-        transformed.x += gustWave * 0.18 * amp;
-        transformed.z += cos(uTime * 1.20 + dot(instOrigin.xz, vec2(0.30, 0.24))) * 0.11 * amp;
-        transformed.y -= abs(gustWave) * 0.04 * amp;
+        if (dot(transformed, transformed) > 1e-6) {
+          float bend = pow(max(vFolH, 0.0), 1.4);
+          ${cameraSmartLod3D ? `{
+            float flowAngW = mfNoise(instOrigin.xz * 0.16) * 6.2831853
+                           + (mfNoise(instOrigin.xz * 0.40 + vec2(4.1, -2.7)) - 0.5) * 0.85;
+            vec2 flowDirW = vec2(cos(flowAngW), sin(flowAngW));
+            vec3 localFlow = transpose(mat3(instanceMatrix)) * vec3(flowDirW.x, 0.0, flowDirW.y);
+            localFlow.y = 0.0;
+            float lfLen = length(localFlow);
+            vec2 localFlowDir = lfLen > 0.001 ? (localFlow.xz / lfLen) : flowDirW;
+            float flowSweep = mix(${isMobile ? '0.18, 0.25' : '0.20, 0.28'}, mfHash(instOrigin.xz * 1.9 + vec2(2.3, -5.7)));
+            transformed.xz += localFlowDir * (flowSweep * bend);
+            transformed.y -= flowSweep * 0.08 * bend;
+          }` : ''}
+          float gustWave = sin(uTime * 1.45 + dot(instOrigin.xz, vec2(0.22, 0.16))) * 0.65
+                         + sin(uTime * 2.35 + dot(instOrigin.xz, vec2(0.54, -0.38)) + position.x * 1.4) * 0.35;
+          float amp = (0.12 + uWindAmp * 1.25) * bend;
+          transformed.x += gustWave * 0.18 * amp;
+          transformed.z += cos(uTime * 1.20 + dot(instOrigin.xz, vec2(0.30, 0.24))) * 0.11 * amp;
+          transformed.y -= abs(gustWave) * 0.04 * amp;
+        }
       `)
       .replace('#include <project_vertex>', cameraSmartLod3D ? /* glsl */ `
         vec4 mvPosition = vec4( transformed, 1.0 );
@@ -671,8 +728,10 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
         ${isMobile ? MOBILE_FILMIC_GRADE_GLSL : ''}
         varying vec3 vFolWorldNorm;
         varying float vFolH;
+varying float vFolU;
         varying float vPetalFade;
         varying float vOakAO;
+        ${isLambertMobile ? 'varying float vOakCanopySun;' : ''}
         varying vec3 vMacroTint;
         varying float vHillTaper;
         varying float vCloudShadow;
@@ -701,6 +760,12 @@ ${fragNormalOverride}`)
         ${petalShading ? 'float pLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); diffuseColor.rgb = mix(vec3(pLuma), diffuseColor.rgb, 0.83);' : ''}
         diffuseColor.rgb *= selfAO * rootCoolTint * mix(vec3(0.84, 0.90, 0.96), vec3(1.0), cSh) * vMacroTint;
         ${petalShading ? '' : (normalMode === 'vfold3d' ? `{
+          // Perceptual Blade-Splitting Trick: 1 geometry ribbon -> 2 tightly packed visual blades via fast parabolic central shadow groove + dual strand tint!
+          float sgU = max(0.0, 1.0 - abs(vFolU - 0.50) * 6.5);
+          float splitGroove = sgU * sgU * smoothstep(0.06, 0.40, vFolH);
+          float strandSide = smoothstep(0.42, 0.58, vFolU);
+          vec3 dualStrandTint = mix(vec3(0.93, 1.02, 0.92), vec3(1.07, 1.03, 0.89), strandSide);
+          diffuseColor.rgb *= dualStrandTint * mix(1.0, 0.50, splitGroove);
           // Tier-1 3D blades: bottom 25% melts into deep shaded emerald ground thatch while upper 60% shines brightly!
           float rootGroundMask = (1.0 - smoothstep(0.0, 0.28, vFolH)) * (1.0 - farTuftLift);
           float basalAO = mix(0.68, 1.0, smoothstep(0.0, 0.28, vFolH));
@@ -727,9 +792,10 @@ ${fragNormalOverride}`)
       .replace('#include <lights_fragment_end>', /* glsl */ `
         #include <lights_fragment_end>
         {
+          ${isLambertMobile ? 'reflectedLight.directDiffuse *= mix(0.26, 1.0, vOakCanopySun);' : ''}
           float dirLumaF = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
           float baseLumaF = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.01);
-          float sunLitMask = smoothstep(baseLumaF * 0.12, baseLumaF * 0.46, dirLumaF);
+          float sunLitMask = smoothstep(baseLumaF * 0.12, baseLumaF * 0.46, dirLumaF)${isLambertMobile ? ' * vOakCanopySun' : ''};
           float inCastShadowF = 1.0 - sunLitMask;
 
           vec3 fV2 = normalize(cameraPosition - vFolWorldPos);
@@ -741,14 +807,18 @@ ${fragNormalOverride}`)
           float tipSheen2 = tipTrans2 * ${petalShading ? 'wrapL2 * 0.38' : 'wrapL2 * 0.20'};
           ${isMobile && !petalShading && normalMode !== 'vfold3d' ? '' : `vec3 fH2 = normalize(uSunDir + fV2);
           float cuticleArc2 = smoothstep(0.38, 0.62, vFolH) * (1.0 - smoothstep(0.88, 1.0, vFolH) * 0.28);
-          float specSheen2 = min(pow(max(dot(fN2, fH2), 0.0), ${normalMode === 'vfold3d' ? '18.0' : '16.0'}) * ${normalMode === 'vfold3d' ? 'cuticleArc2 * 0.24' : `tipTrans2 * ${petalShading ? '0.04' : '0.045'}`}, ${petalShading ? '0.04' : (normalMode === 'vfold3d' ? '0.24' : '0.045')});
-          float grazing2 = min(pow(1.0 - max(dot(fN2, fV2), 0.0), 3.0) * max(dot(fV2, -uSunDir), 0.0), 0.30);`}
+          ${normalMode === 'vfold3d' ? 'float rL2 = max(0.0, 1.0 - abs(vFolU - 0.25) * 5.0); float rR2 = max(0.0, 1.0 - abs(vFolU - 0.75) * 5.0); float gM2 = max(0.0, 1.0 - abs(vFolU - 0.50) * 6.5); float dualRidge2 = (rL2 * rL2 + rR2 * rR2) * (1.0 - gM2 * gM2 * 0.85);' : ''}
+          float nh2_raw = max(dot(fN2, fH2), 0.0);
+          ${isMobile ? 'float nh2_sq = nh2_raw * nh2_raw; float nh2_4 = nh2_sq * nh2_sq; float nh2_8 = nh2_4 * nh2_4; float nhPow = nh2_8 * nh2_8;' : `float nhPow = pow(nh2_raw, ${normalMode === 'vfold3d' ? '18.0' : '16.0'});`}
+          float specSheen2 = min(nhPow * ${normalMode === 'vfold3d' ? 'cuticleArc2 * (0.14 + 0.18 * dualRidge2)' : `tipTrans2 * ${petalShading ? '0.04' : '0.045'}`}, ${petalShading ? '0.04' : (normalMode === 'vfold3d' ? '0.30' : '0.045')});
+          float gr1 = 1.0 - max(dot(fN2, fV2), 0.0);
+          float grazing2 = min((gr1 * gr1 * gr1) * max(dot(fV2, -uSunDir), 0.0), 0.30);`}
 
           // Balanced warm afternoon sunlight (#fff0d4) + warm yellow-green backlit subsurface scattering (SSS) on sunlit blades
           reflectedLight.directDiffuse += uSssCol * diffuseColor.rgb * (min(backL2 * ${petalShading ? '0.72, 0.52' : '0.42, 0.28'}) * tipTrans2 + tipSheen2 + ${petalShading ? '0.06' : '0.09'}) * uSssAmt * cSh2 * sunLitMask;
-          ${petalShading ? '' : 'float warmBackSss = pow(clamp(dot(-fV2, uSunDir), 0.0, 1.0), 2.5) * 0.38 * vFolH; reflectedLight.directDiffuse += vec3(0.86, 0.96, 0.28) * diffuseColor.rgb * warmBackSss * cSh2 * sunLitMask;'}
+          ${petalShading ? '' : (isMobile ? 'float wbM = clamp(dot(-fV2, uSunDir), 0.0, 1.0); float warmBackSss = wbM * wbM * 0.38 * vFolH; reflectedLight.directDiffuse += vec3(0.86, 0.96, 0.28) * diffuseColor.rgb * warmBackSss * cSh2 * sunLitMask;' : 'float warmBackSss = pow(clamp(dot(-fV2, uSunDir), 0.0, 1.0), 2.5) * 0.38 * vFolH; reflectedLight.directDiffuse += vec3(0.86, 0.96, 0.28) * diffuseColor.rgb * warmBackSss * cSh2 * sunLitMask;')}
           ${petalShading ? 'reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.941, 0.831) * (0.06 + 0.09 * wrapL2) * cSh2 * sunLitMask;' : (normalMode === 'vfold3d' ? 'float upperArc = smoothstep(0.32, 0.92, vFolH); reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.955, 0.810) * (0.18 + upperArc * 0.34) * cSh2 * sunLitMask;' : 'float farTuftZ = smoothstep(50.0, 68.0, -vFolWorldPos.z); float mgSunLift = smoothstep(4.0, 22.0, -vFolWorldPos.z) * 0.10; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.945, 0.825) * (0.14 + mgSunLift + farTuftZ * 0.08 + tipTrans2 * mix(0.18, 0.08, farTuftZ)) * cSh2 * sunLitMask;')}
-          ${isMobile && !petalShading && normalMode !== 'vfold3d' ? '' : `reflectedLight.directSpecular += vec3(0.96, 1.00, 0.74) * specSheen2 * ${normalMode === 'vfold3d' ? '1.35' : 'uSssAmt'} * cSh2 * sunLitMask;
+          ${isMobile && !petalShading && normalMode !== 'vfold3d' ? '' : `${isLambertMobile ? 'reflectedLight.directDiffuse' : 'reflectedLight.directSpecular'} += vec3(0.96, 1.00, 0.74) * specSheen2 * ${normalMode === 'vfold3d' ? '1.35' : 'uSssAmt'} * cSh2 * sunLitMask;
           ${petalShading ? '' : 'reflectedLight.directDiffuse += vec3(0.94, 1.00, 0.62) * grazing2 * tipTrans2 * 0.14 * uSssAmt * cSh2 * sunLitMask;'}`}
 
           // Airy sky-lit cast tree shadow floor (0.44) with cool #7ea8dc sky-blue ambient bounce + warm grass bounce
@@ -771,16 +841,23 @@ ${fragNormalOverride}`)
 }
 
 // =========================================================================
-// 5. TIER-1 SMOOTH 4-SEGMENT CONTINUOUS BEZIER 3D GRASS CLUMP (7 TRIS/BLADE)
+// 5. TIER-1 SMOOTH 3-SEGMENT CONTINUOUS BEZIER 3D GRASS CLUMP (5 TRIS/BLADE)
 // =========================================================================
-// Desktop: 9 smooth 4-seg blades/clump (63 tris/clump) x 2,550 clumps = 160,650 tris
-// Mobile:  6 smooth 4-seg blades/clump (42 tris/clump) x 1,000 clumps =  42,000 tris
-function buildLongCurvy3DGrassGeo(isMobile = false) {
+// 4 height levels (t = 0, 0.33, 0.67, 1.0) -> 5 tris/blade (-29% tris/blade for ultra-tight 2-ring clipmap!)
+function buildLongCurvy3DGrassGeo(opts = {}) {
+  const {
+    isMobile = false,
+    totalBlades = isMobile ? 9 : 11,
+    widthMul = 1.0,
+    spreadMin = 0.28,
+    spreadMax = 0.34,
+    seed = isMobile ? 29311 : 19307,
+  } = opts;
   const positions = [], normals = [], uvs = [], colors = [], bladeSides = [], bladeAxes = [], indices = [];
-  const rng = createRng(isMobile ? 29311 : 19307);
+  const rng = createRng(seed);
 
   // Sunlit pastoral yellow-green / emerald-lime upper 60% (#5f8f26 -> #8cb83a) over deep shaded roots (#1a310e)
-  // plus ~12% dry golden-ochre straw/thatch blades (#8c7a3e -> #a69252)
+  // plus ~18-20% dry golden-ochre straw/thatch blades (#8c7a3e -> #a69252)
   const colRoot  = new THREE.Color('#1a310e');
   const colLower = new THREE.Color('#3c661b');
   const colMid   = new THREE.Color('#5f8f26');
@@ -791,8 +868,7 @@ function buildLongCurvy3DGrassGeo(isMobile = false) {
   const colStrawTip  = new THREE.Color().setRGB(1.06, 0.40, 0.44);
   const tmpC = new THREE.Color();
 
-  const totalBlades = isMobile ? 6 : 9;
-  const segs = 4; // 4 smooth Bezier segs (7 tris/blade -> Mobile: 42 tris/clump x 1,000 = 42,000 tris; Desktop: 63 tris/clump x 2,550 = 160,650 tris)
+  const segs = 3; // 3 smooth Bezier segs (4 height levels: t = 0, 0.33, 0.67, 1.0 -> 5 tris/blade!)
 
   // Smooth +/-26 deg curved cross-blade bent normals for soft dual-tone sunlight at half V-fold tri cost
   const rollRad = (26.0 * Math.PI) / 180.0;
@@ -800,9 +876,9 @@ function buildLongCurvy3DGrassGeo(isMobile = false) {
   const sinRoll = Math.sin(rollRad);
 
   for (let b = 0; b < totalBlades; b++) {
-    const ang = (b / totalBlades) * Math.PI * 2.0 + (rng() - 0.5) * 0.62;
-    const isOuter = b >= Math.floor(totalBlades * 0.42);
-    const radMax = isMobile ? (isOuter ? (0.46 + rng() * 0.06) : 0.32) : (isOuter ? (0.44 + rng() * 0.06) : 0.30); // Wide interlocking clump spread rooted at y=-0.10m
+    const ang = (b / totalBlades) * Math.PI * 2.0 + (rng() - 0.5) * 0.58;
+    const isOuter = b >= Math.floor(totalBlades * 0.40);
+    const radMax = isOuter ? (spreadMin + rng() * (spreadMax - spreadMin)) : (spreadMin * 0.72);
     const rad = Math.pow(rng(), 0.52) * radMax;
     const bx = Math.cos(ang) * rad;
     const bz = Math.sin(ang) * rad;
@@ -812,28 +888,25 @@ function buildLongCurvy3DGrassGeo(isMobile = false) {
     const dx = Math.cos(yaw), dz = Math.sin(yaw);
     const rx = -dz, rz = dx;
 
-    // Longer silky arching grass blades (0.48..0.82 m main tiers, 0.38..0.52 m basal weave) for near-100% top-down coverage!
+    // Silky arching grass blades (0.48..0.82 m main tiers, 0.38..0.52 m basal weave) for tight wall-to-wall coverage
     const tier = b / totalBlades;
     const len = tier < 0.22
       ? (0.38 + rng() * 0.14)
       : (tier < 0.66 ? (0.48 + rng() * 0.18) : (0.64 + rng() * 0.18));
 
-    // Slightly fuller silky blade half-width (+10% mobile / +8% desktop for seamless wide-patch density)
-    const w0 = isMobile
-      ? (0.0079 + rng() * 0.0026)
-      : (0.0097 + rng() * 0.0032);
+    const w0 = (isMobile ? (0.0084 + rng() * 0.0028) * 1.25 : (0.0098 + rng() * 0.0032) * 1.18) * widthMul;
 
-    // Smooth moderate Bezier droop (mobile: gentler 0.42..0.64*len over 5 smooth segs; desktop: 0.46..0.70*len) -> silky hair-like arcs with ZERO elbows!
-    const isLaidOver = tier < (isMobile ? 0.38 : 0.28);
-    const tipReach = isMobile
-      ? (isLaidOver ? (len * (0.52 + rng() * 0.12)) : (len * (0.42 + rng() * 0.16)))
-      : (isLaidOver ? (len * (0.56 + rng() * 0.14)) : (len * (0.46 + rng() * 0.18)));
+    // Gentle graceful curvature (tipReach = 0.40..0.60 * len) over 3 smooth Bezier segments
+    const isLaidOver = tier < (isMobile ? 0.34 : 0.28);
+    const tipReach = isLaidOver
+      ? (len * (0.48 + rng() * 0.12))
+      : (len * (0.40 + rng() * 0.16));
     const ctrlReach = tipReach * (0.44 + rng() * 0.08);
-    const ctrlH = isLaidOver ? (len * (0.48 + rng() * 0.10)) : (len * (0.58 + rng() * 0.12));
-    const tipH  = isLaidOver ? (len * (0.26 + rng() * 0.12)) : (len * (0.38 + rng() * 0.18));
+    const ctrlH = isLaidOver ? (len * (0.50 + rng() * 0.10)) : (len * (0.58 + rng() * 0.12));
+    const tipH  = isLaidOver ? (len * (0.28 + rng() * 0.12)) : (len * (0.40 + rng() * 0.16));
 
-    // Deterministic ~17-22% straw ratio (2/9 desktop = 22.2%, 1/6 mobile = 16.7%) to avoid small-sample RNG spikes!
-    const isStraw = isMobile ? (b === 3) : (b === 2 || b === 7);
+    // Deterministic ~18-20% dry golden straw ratio across Ring A & Ring B
+    const isStraw = (b === 2) || (totalBlades >= 9 && b === 7);
     const twistAmt = (rng() - 0.5) * 0.30;
     const shadeVar = 0.95 + rng() * 0.11;
 
@@ -1202,110 +1275,159 @@ export function createMeadowFoliage(sunDir, windUniforms) {
       + noise2D(x * 4.21 - 2.4, z * 4.21 + 5.2) * 0.15;
   }
 
-  // --- A. TIER-1 WORLD-LOCKED PITCH-AWARE FORWARD-BIASED GPU CAMERA-FOLLOWING 3D CURVY GRASS POOL ---
-  // Desktop: 2,550 clumps x 63 tris (9 x 4-seg blades) = 160,650 tris packed into 21.0x21.0m
-  // Mobile:  1,000 clumps x 42 tris (6 x 4-seg blades) =  42,000 tris packed into 15.0x15.0m (<= 108.5k total mobile tris!)
+  // --- A. 2-RING WORLD-LOCKED ULTRA-DENSE 3D GRASS CLIPMAP (3-SEG BEZIER = 5 TRIS/BLADE) ---
+  // Desktop Ring A: 11.5x11.5m, 2,150 clumps x 11 blades (55 tris/clump = 118,250 tris -> 179 blades/m^2!)
+  // Desktop Ring B: 22.0x22.0m, 1,850 clumps x  7 blades (35 tris/clump =  64,750 tris, seamless handoff!)
+  // Mobile  Ring A:  8.2x 8.2m,   920 clumps x  9 blades (45 tris/clump =  41,400 tris -> 123 blades/m^2!)
+  // Mobile  Ring B: 15.0x15.0m,   620 clumps x  5 blades (25 tris/clump =  15,500 tris, seamless handoff!)
   const terrainDataTex = getTerrainDataTexture();
-  const PATCH_SIZE = isMobileDev ? 15.0 : 21.0;
-  const TARGET_T1 = isMobileDev ? 1000 : 2550;
+  const PATCH_SIZE_A = isMobileDev ? 8.2 : 11.5;
+  const PATCH_SIZE_B = isMobileDev ? 15.0 : 22.0;
+  const TARGET_RING_A = isMobileDev ? 700 : 2150;
+  const TARGET_RING_B = isMobileDev ? 320 : 1850;
 
   const bladeTex = createBotanicalBladeTexture();
-  const grassGeo = buildLongCurvy3DGrassGeo(isMobileDev);
-  const grassMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    map: bladeTex,
-    roughness: 0.68,
-    metalness: 0.0,
-    side: THREE.DoubleSide,
-  });
-  attachMeadowFoliageShader(grassMat, sunDir, '#b8dc52', 0.58, windUniforms, 'grass-hero-4seg-smartlod', {
-    hScale: 0.46,
-    hazeStart: 68.0,
-    hazeEnd: 180.0,
-    hazeMax: 0.52,
-    meadowMacroField: true,
-    normalMode: 'vfold3d',
-    softScanMap: false,
-    cameraSmartLod3D: true,
-    patchSize: PATCH_SIZE,
-    terrainDataTex,
-    bladeViewFatten: true,
-    lodFadeOut: isMobileDev ? [5.4, 7.3] : [7.8, 10.3],
-    isMobile: isMobileDev,
-  });
-
   const colEmeraldHollow = new THREE.Color('#426a26');
   const colMidSward = new THREE.Color('#628832');
   const colGoldenFescue = new THREE.Color('#8c9e40');
 
-  // Seam-free stratified jittered scatter across [-PATCH_SIZE/2, +PATCH_SIZE/2]; vertex shader wraps world-locked around forward-biased patchCenterXZ!
-  const gridX = Math.round(Math.sqrt(TARGET_T1));
-  const gridZ = Math.ceil(TARGET_T1 / gridX);
-  const cellX = PATCH_SIZE / gridX;
-  const cellZ = PATCH_SIZE / gridZ;
-  const allCells = [];
-  for (let gy = 0; gy < gridZ; gy++) {
-    for (let gx = 0; gx < gridX; gx++) {
-      allCells.push([gx, gy]);
+  function make3DGrassMaterial(shaderOpts) {
+    const mat = isMobileDev
+      ? new THREE.MeshLambertMaterial({
+          vertexColors: true,
+          map: bladeTex,
+          side: THREE.DoubleSide,
+        })
+      : new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          map: bladeTex,
+          roughness: 0.68,
+          metalness: 0.0,
+          side: THREE.DoubleSide,
+        });
+    attachMeadowFoliageShader(mat, sunDir, '#b8dc52', 0.58, windUniforms, 'grass-hero-3seg-clipmap', {
+      hScale: 0.46,
+      hazeStart: 68.0,
+      hazeEnd: 180.0,
+      hazeMax: 0.52,
+      meadowMacroField: true,
+      normalMode: 'vfold3d',
+      softScanMap: false,
+      cameraSmartLod3D: true,
+      terrainDataTex,
+      bladeViewFatten: true,
+      isLambertMobile: isMobileDev,
+      isMobile: isMobileDev,
+      ...shaderOpts,
+    });
+    return mat;
+  }
+
+  function populateClipmapRing(geo, mat, patchSize, targetCount, scaleRange) {
+    const gridX = Math.round(Math.sqrt(targetCount));
+    const gridZ = Math.ceil(targetCount / gridX);
+    const cellX = patchSize / gridX;
+    const cellZ = patchSize / gridZ;
+    const allCells = [];
+    for (let gy = 0; gy < gridZ; gy++) {
+      for (let gx = 0; gx < gridX; gx++) {
+        allCells.push([gx, gy]);
+      }
     }
-  }
-  for (let i = allCells.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    const tmp = allCells[i];
-    allCells[i] = allCells[j];
-    allCells[j] = tmp;
-  }
-  const grassSpots = [];
-  for (let i = 0; i < TARGET_T1; i++) {
-    const [gx, gy] = allCells[i];
-    const lx = -PATCH_SIZE * 0.5 + (gx + 0.08 + rng() * 0.84) * cellX;
-    const lz = -PATCH_SIZE * 0.5 + (gy + 0.08 + rng() * 0.84) * cellZ;
-    const s = isMobileDev ? (1.04 + rng() * 0.30) : (1.06 + rng() * 0.34);
-    grassSpots.push({ x: lx, z: lz, s });
+    for (let i = allCells.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = allCells[i];
+      allCells[i] = allCells[j];
+      allCells[j] = tmp;
+    }
+    const inst = new THREE.InstancedMesh(geo, mat, targetCount);
+    inst.castShadow = false;
+    inst.receiveShadow = !isMobileDev;
+    inst.frustumCulled = false; // Essential: world-locked GPU wrap moves clumps around live cameraPosition.xz!
+    for (let i = 0; i < targetCount; i++) {
+      const [gx, gy] = allCells[i];
+      const lx = -patchSize * 0.5 + (gx + 0.08 + rng() * 0.84) * cellX;
+      const lz = -patchSize * 0.5 + (gy + 0.08 + rng() * 0.84) * cellZ;
+      const s = scaleRange[0] + rng() * scaleRange[1];
+      dummy.position.set(lx, 0.0, lz);
+      dummy.rotation.set((rng() - 0.5) * 0.08, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.08);
+      dummy.scale.set(s * (1.02 + rng() * 0.22), s * (0.94 + rng() * 0.24), s * (1.02 + rng() * 0.22));
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+      const v = 0.94 + rng() * 0.14;
+      const fescueMix = rng() < 0.24 ? (0.28 + rng() * 0.24) : 0.0;
+      const hollowMix = rng() < 0.26 ? (0.22 + rng() * 0.20) : 0.0;
+      tint.copy(colMidSward)
+        .lerp(colEmeraldHollow, hollowMix)
+        .lerp(colGoldenFescue, fescueMix);
+      tint.setRGB(
+        Math.max(0.16, tint.r * 1.58 * v),
+        Math.max(0.24, tint.g * 1.64 * v),
+        Math.max(0.08, tint.b * 1.42 * v)
+      );
+      inst.setColorAt(i, tint);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.matrixAutoUpdate = false;
+    inst.updateMatrix();
+    group.add(inst);
+    return inst;
   }
 
-  const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassSpots.length);
-  grassInst.castShadow = false;
-  grassInst.receiveShadow = true;
-  grassInst.frustumCulled = false; // Essential: camera-following GPU wrap moves clumps around live cameraPosition.xz!
-  grassSpots.forEach((g, i) => {
-    dummy.position.set(g.x, 0.0, g.z);
-    dummy.rotation.set((rng() - 0.5) * 0.08, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.08);
-    dummy.scale.set(g.s * (1.06 + rng() * 0.24), g.s * (0.94 + rng() * 0.24), g.s * (1.06 + rng() * 0.24));
-    dummy.updateMatrix();
-    grassInst.setMatrixAt(i, dummy.matrix);
-    const v = 0.94 + rng() * 0.14;
-    const fescueMix = rng() < 0.24 ? (0.28 + rng() * 0.24) : 0.0;
-    const hollowMix = rng() < 0.26 ? (0.22 + rng() * 0.20) : 0.0;
-    tint.copy(colMidSward)
-      .lerp(colEmeraldHollow, hollowMix)
-      .lerp(colGoldenFescue, fescueMix);
-    // Natural Lake District fescue calibration clamped cleanly above dark floor
-    tint.setRGB(
-      Math.max(0.16, tint.r * 1.58 * v),
-      Math.max(0.24, tint.g * 1.64 * v),
-      Math.max(0.08, tint.b * 1.42 * v)
-    );
-    grassInst.setColorAt(i, tint);
+  // Ring A — Ultra-Dense Near 3D Carpet (179 blades/m^2 desktop, 123 blades/m^2 mobile)
+  const grassGeoA = buildLongCurvy3DGrassGeo({
+    isMobile: isMobileDev,
+    totalBlades: isMobileDev ? 9 : 11,
+    widthMul: 1.0,
+    spreadMin: 0.28,
+    spreadMax: 0.34,
+    seed: isMobileDev ? 29311 : 19307,
   });
-  grassInst.instanceMatrix.needsUpdate = true;
-  if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
-  grassInst.matrixAutoUpdate = false;
-  grassInst.updateMatrix();
-  group.add(grassInst);
+  const grassMatA = make3DGrassMaterial({
+    patchSize: PATCH_SIZE_A,
+    fwdBiasMul: isMobileDev ? 0.54 : 0.36,
+    lodFadeOut: isMobileDev ? [3.2, 4.3] : [4.2, 5.6],
+    lodOutJit: isMobileDev ? 0.70 : 0.90,
+    ringAIn: null,
+  });
+  populateClipmapRing(grassGeoA, grassMatA, PATCH_SIZE_A, TARGET_RING_A, isMobileDev ? [1.14, 0.28] : [1.02, 0.28]);
 
-  // --- B. TIER-2 WALL-TO-WALL STRATIFIED 2-CARD MEADOW CARPET (6,200 desktop / 2,900 mobile, 8 tris/cluster) ---
-  // Jittered stratified grid across ALL land above pond waterline (pondSd > 0.12m, y > 0.04m) — ZERO bare holes!
-  // Vertex shader crossfades Tier-2 IN generously over Tier-1 from patchCenterXZ (desktop 6.8..9.8m, mobile 4.6..6.9m)!
+  // Ring B — Extended Visible 3D Grass (seamless Ring-A -> Ring-B handoff, 22m desktop / 15m mobile)
+  const grassGeoB = buildLongCurvy3DGrassGeo({
+    isMobile: isMobileDev,
+    totalBlades: isMobileDev ? 5 : 7,
+    widthMul: isMobileDev ? 1.38 : 1.22,
+    spreadMin: 0.34,
+    spreadMax: 0.44,
+    seed: isMobileDev ? 37159 : 27409,
+  });
+  const grassMatB = make3DGrassMaterial({
+    patchSize: PATCH_SIZE_B,
+    fwdBiasMul: 0.42,
+    lodFadeOut: isMobileDev ? [5.4, 7.3] : [8.2, 10.6],
+    lodOutJit: isMobileDev ? 0.90 : 1.20,
+    ringAIn: isMobileDev ? [2.8, 3.9, PATCH_SIZE_A, 0.54] : [3.8, 5.2, PATCH_SIZE_A, 0.36],
+  });
+  populateClipmapRing(grassGeoB, grassMatB, PATCH_SIZE_B, TARGET_RING_B, isMobileDev ? [1.20, 0.30] : [1.06, 0.32]);
+
+  // --- B. TIER-2 WALL-TO-WALL STRATIFIED 2-CARD MEADOW CARPET (4,400 desktop / 1,450 mobile, 8 tris/cluster) ---
+  // Vertex shader crossfades Tier-2 IN cleanly outside Ring-B patchCenterXZ (desktop 7.2..10.2m, mobile 4.6..6.9m)
   const tuftTex = createDenseGrassTuftTexture(isMobileDev);
-  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.24 : 1.08);
-  const tuftMat = new THREE.MeshStandardMaterial({
-    map: tuftTex,
-    alphaTest: 0.28,
-    roughness: 0.86,
-    metalness: 0.0,
-    side: THREE.DoubleSide,
-  });
+  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.46 : 1.14);
+  const tuftMat = isMobileDev
+    ? new THREE.MeshLambertMaterial({
+        map: tuftTex,
+        alphaTest: 0.28,
+        side: THREE.DoubleSide,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: tuftTex,
+        alphaTest: 0.28,
+        roughness: 0.86,
+        metalness: 0.0,
+        side: THREE.DoubleSide,
+      });
   attachMeadowFoliageShader(tuftMat, sunDir, '#c2c86c', 0.52, windUniforms, 'grass-tufts-lod', {
     hScale: 0.58,
     hazeStart: 68.0,
@@ -1316,9 +1438,11 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     topDownSplay: true,
     grazingFix: true,
     normalMode: 'tuft2d',
-    patchSize: PATCH_SIZE,
-    lodFadeIn: isMobileDev ? [4.6, 6.9] : [6.8, 9.8],
+    patchSize: PATCH_SIZE_B,
+    fwdBiasMul: 0.42,
+    lodFadeIn: isMobileDev ? [4.6, 6.9] : [7.2, 10.2],
     mobileDistComp: isMobileDev,
+    isLambertMobile: isMobileDev,
     isMobile: isMobileDev,
   });
 
@@ -1335,7 +1459,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     return true;
   }
 
-  const TARGET_TUFTS = isMobileDev ? 1850 : 5550;
+  const TARGET_TUFTS = isMobileDev ? 920 : 3400;
   const hillGrassSpots = [];
 
   // Pass 1: Full-Land Jittered Stratified Grid (every grid cell on land gets a lush interlocking tuft — zero Poisson voids!)
@@ -1344,8 +1468,8 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   const domZMin = isMobileDev ? -66.0 : -68.0;
   const domZMax = 22.0;
   // Size grid so valid land cells (~95% of total cells after excluding pond) fill ~94-96% of TARGET_TUFTS cleanly
-  const gridCols = isMobileDev ? 45 : 81;
-  const gridRows = isMobileDev ? 41 : 69;
+  const gridCols = isMobileDev ? 32 : 64;
+  const gridRows = isMobileDev ? 30 : 56;
   const spanX = domXMax - domXMin;
   const spanZ = domZMax - domZMin;
 
@@ -1418,7 +1542,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
   const hillGrassInst = new THREE.InstancedMesh(tuftGeo, tuftMat, hillGrassSpots.length);
   hillGrassInst.castShadow = false;
-  hillGrassInst.receiveShadow = true;
+  hillGrassInst.receiveShadow = !isMobileDev;
   hillGrassSpots.forEach((g, i) => {
     const wx = noise2D(g.x * 0.05 + 2.1, g.z * 0.05 + 7.4) - 0.5;
     const wz = noise2D(g.x * 0.05 + 6.3, g.z * 0.05 + 1.9) - 0.5;
