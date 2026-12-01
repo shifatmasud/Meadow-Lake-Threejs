@@ -406,7 +406,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
     isMobile = false,
   } = opts;
 
-  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v39-swirl6-${cacheTag}-${isMobile ? 'm' : 'd'}`;
+  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v40-xzlod-${cacheTag}-${isMobile ? 'm' : 'd'}`;
   const hazeColor = new THREE.Color('#b8d8f0');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -429,17 +429,16 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
     const lodOutCode = lodFadeOut
       ? (cameraSmartLod3D
         ? `float lodJitOut = (mfHash(wrappedXZ * 1.13 + vec2(7.3, -4.1)) - 0.5) * ${isMobile ? '1.6' : '1.8'};
-           float lodOutScale = 1.0 - smoothstep(${lodFadeOut[0].toFixed(2)}, ${lodFadeOut[1].toFixed(2)}, camInstDist + lodJitOut);
+           float lodOutScale = 1.0 - smoothstep(${lodFadeOut[0].toFixed(2)}, ${lodFadeOut[1].toFixed(2)}, camInstDistXZ + lodJitOut);
            if (smartCulled || lodOutScale < 0.02) { transformed = vec3(0.0); } else { transformed.y *= (0.50 + 0.50 * shoreTaper) * lodOutScale; transformed.xz *= (0.68 + 0.32 * shoreTaper) * mix(0.35, 1.0, sqrt(lodOutScale)); }`
         : `float lodJitOut = (mfHash(instOrigin.xz * 1.13 + vec2(7.3, -4.1)) - 0.5) * 2.0;
-           float lodOutScale = 1.0 - smoothstep(${lodFadeOut[0].toFixed(2)}, ${lodFadeOut[1].toFixed(2)}, camInstDist + lodJitOut);
+           float lodOutScale = 1.0 - smoothstep(${lodFadeOut[0].toFixed(2)}, ${lodFadeOut[1].toFixed(2)}, camInstDistXZ + lodJitOut);
            if (lodOutScale < 0.02) { transformed = vec3(0.0); } else { transformed.y *= lodOutScale; transformed.xz *= mix(0.35, 1.0, sqrt(lodOutScale)); }`)
       : '';
 
     const lodInCode = lodFadeIn
       ? `float lodJitIn = (mfHash(instOrigin.xz * 1.13 + vec2(7.3, -4.1)) - 0.5) * 2.0;
-         float tdShiftIn = smoothstep(0.68, 0.90, abs(normalize(cameraPosition - instOrigin).y)) * 2.4;
-         float t2Ramp = smoothstep(${lodFadeIn[0].toFixed(2)} + tdShiftIn, ${lodFadeIn[1].toFixed(2)} + tdShiftIn, camInstDist + lodJitIn);
+         float t2Ramp = smoothstep(${lodFadeIn[0].toFixed(2)}, ${lodFadeIn[1].toFixed(2)}, camInstDistXZ + lodJitIn);
          if (t2Ramp < 0.02) { transformed = vec3(0.0); } else { transformed.y *= t2Ramp; transformed.xz *= mix(0.35, 1.0, sqrt(t2Ramp)); }`
       : '';
 
@@ -518,9 +517,11 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
         vec3 wrapDelta = vec3(wrappedXZ.x - baseXZ.x, groundY - 0.05, wrappedXZ.y - baseXZ.y);
         vec3 instOrigin = vec3(wrappedXZ.x, groundY - 0.05, wrappedXZ.y);
         float camInstDist = length(cameraPosition - vec3(wrappedXZ.x, groundY, wrappedXZ.y));
+        float camInstDistXZ = length(wrappedXZ - cameraPosition.xz);
         bool smartCulled = (pondSd < 0.14) || (groundY < 0.04) || (wrappedXZ.y < -68.0) || (wrappedXZ.y > 26.0) || (abs(wrappedXZ.x) > 58.0);
         float shoreTaper = smoothstep(0.14, 0.48, pondSd);` : `vec3 instOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-        float camInstDist = length(cameraPosition - instOrigin);`}
+        float camInstDist = length(cameraPosition - instOrigin);
+        float camInstDistXZ = length(instOrigin.xz - cameraPosition.xz);`}
         ${bladeViewFatten ? `{
           // Ghost of Tsushima view-space edge-on blade fattening: keeps every 3D blade unbroken & curvy from every angle!
           vec3 bladeRootSideW = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * vec3(aBladeAxis.x, 0.0, aBladeAxis.y));
@@ -787,7 +788,7 @@ function buildLongCurvy3DGrassGeo(isMobile = false) {
   const tmpC = new THREE.Color();
 
   const totalBlades = isMobile ? 7 : 11;
-  const segs = isMobile ? 5 : 4; // Mobile: 5 smooth Bezier segs (9 tris/blade x 7 = 63 tris/clump); Desktop: 4 segs (7 tris/blade x 11 = 77 tris/clump)
+  const segs = 4; // 4 smooth Bezier segs (7 tris/blade -> Mobile: 49 tris/clump x 850 = 41,650 tris; Desktop: 77 tris/clump x 2,150 = 165,550 tris)
 
   // Smooth +/-26 deg curved cross-blade bent normals for soft dual-tone sunlight at half V-fold tri cost
   const rollRad = (26.0 * Math.PI) / 180.0;
@@ -797,7 +798,7 @@ function buildLongCurvy3DGrassGeo(isMobile = false) {
   for (let b = 0; b < totalBlades; b++) {
     const ang = (b / totalBlades) * Math.PI * 2.0 + (rng() - 0.5) * 0.62;
     const isOuter = b >= Math.floor(totalBlades * 0.42);
-    const radMax = isMobile ? (isOuter ? (0.36 + rng() * 0.06) : 0.26) : (isOuter ? (0.34 + rng() * 0.04) : 0.24); // Wide interlocking clump spread rooted at y=-0.10m
+    const radMax = isMobile ? (isOuter ? (0.38 + rng() * 0.06) : 0.28) : (isOuter ? (0.34 + rng() * 0.04) : 0.24); // Wide interlocking clump spread rooted at y=-0.10m
     const rad = Math.pow(rng(), 0.52) * radMax;
     const bx = Math.cos(ang) * rad;
     const bz = Math.sin(ang) * rad;
@@ -1202,7 +1203,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   // Mobile:  1,050 clumps x 63 tris ( 7 x 5-seg blades) =  66,150 tris packed into 10.6x10.6m (silky 5-seg arcs, <= 135k total mobile tris!)
   const terrainDataTex = getTerrainDataTexture();
   const PATCH_SIZE = isMobileDev ? 10.2 : 15.0;
-  const TARGET_T1 = isMobileDev ? 960 : 2150;
+  const TARGET_T1 = isMobileDev ? 850 : 2150;
 
   const bladeTex = createBotanicalBladeTexture();
   const grassGeo = buildLongCurvy3DGrassGeo(isMobileDev);
@@ -1293,7 +1294,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   // Jittered stratified grid across ALL land above pond waterline (pondSd > 0.12m, y > 0.04m) — ZERO bare holes!
   // Vertex shader crossfades Tier-2 IN generously over Tier-1 (desktop 5.0..9.2m, mobile 3.4..6.8m)!
   const tuftTex = createDenseGrassTuftTexture(isMobileDev);
-  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.16 : 1.08);
+  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.24 : 1.08);
   const tuftMat = new THREE.MeshStandardMaterial({
     map: tuftTex,
     alphaTest: 0.28,
@@ -1329,7 +1330,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     return true;
   }
 
-  const TARGET_TUFTS = isMobileDev ? 2700 : 5550;
+  const TARGET_TUFTS = isMobileDev ? 1850 : 5550;
   const hillGrassSpots = [];
 
   // Pass 1: Full-Land Jittered Stratified Grid (every grid cell on land gets a lush interlocking tuft — zero Poisson voids!)
@@ -1338,8 +1339,8 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   const domZMin = isMobileDev ? -66.0 : -68.0;
   const domZMax = 22.0;
   // Size grid so valid land cells (~95% of total cells after excluding pond) fill ~94-96% of TARGET_TUFTS cleanly
-  const gridCols = isMobileDev ? 54 : 81;
-  const gridRows = isMobileDev ? 50 : 69;
+  const gridCols = isMobileDev ? 45 : 81;
+  const gridRows = isMobileDev ? 41 : 69;
   const spanX = domXMax - domXMin;
   const spanZ = domZMax - domZMin;
 
