@@ -146,7 +146,7 @@ function initMeadowLakeScene() {
   const getDpr = (w = container.clientWidth || window.innerWidth || 1280, h = container.clientHeight || window.innerHeight || 720) => {
     const raw = window.devicePixelRatio || 1;
     if (isMobileDev) {
-      return Math.min(raw, 1.35);
+      return Math.min(raw, 1.05);
     }
     return Math.min(raw, 1.2);
   };
@@ -157,7 +157,7 @@ function initMeadowLakeScene() {
   renderer.toneMappingExposure = isMobileDev ? 1.44 : 1.04;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = isMobileDev ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   container.appendChild(renderer.domElement);
@@ -193,8 +193,8 @@ function initMeadowLakeScene() {
   sunLight.position.copy(SUN_DIRECTION).multiplyScalar(78);
   sunLight.target.position.set(0.0, 0.0, -6.0);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(isMobileDev ? 1024 : 2048, isMobileDev ? 1024 : 2048);
-  sunLight.shadow.radius = isMobileDev ? 2.8 : 2.6;
+  sunLight.shadow.mapSize.set(isMobileDev ? 512 : 2048, isMobileDev ? 512 : 2048);
+  sunLight.shadow.radius = isMobileDev ? 1.5 : 2.6;
   sunLight.shadow.bias = -0.00060;
   sunLight.shadow.normalBias = isMobileDev ? 0.095 : 0.085;
   // Wide desktop frustum; tighter mobile frustum focused on pond & mid-ground hillside for soft organic shadows
@@ -654,6 +654,7 @@ function initMeadowLakeScene() {
   }
 
   let rafId = 0, lastTime = performance.now(), tabHidden = false;
+  let govSamples = 0, govSumMs = 0, govFastFrames = 0;
   const onVisibility = () => {
     tabHidden = document.hidden;
     if (tabHidden) {
@@ -669,8 +670,35 @@ function initMeadowLakeScene() {
   const animate = (now) => {
     if (tabHidden) { rafId = 0; return; }
     rafId = requestAnimationFrame(animate);
-    const dt = Math.min(Math.max((now - lastTime) * 0.001, 0.0), 0.05);
+    const rawMs = Math.min(Math.max(now - lastTime, 0.0), 250.0);
+    const dt = Math.min(rawMs * 0.001, 0.05);
     lastTime = now;
+    if (isMobileDev && rawMs > 0.5) {
+      govSumMs += rawMs;
+      govSamples++;
+      if (govSamples >= 30) {
+        const avgMs = govSumMs / govSamples;
+        govSumMs = 0;
+        govSamples = 0;
+        const maxMobDpr = Math.min(window.devicePixelRatio || 1, 1.05);
+        if (avgMs > 20.0 && curDpr > 0.805) {
+          curDpr = Math.max(0.80, +(curDpr - 0.05).toFixed(2));
+          renderer.setPixelRatio(curDpr);
+          renderer.setSize(lastResizeW, lastResizeH, false);
+          govFastFrames = 0;
+        } else if (avgMs < 13.0) {
+          govFastFrames += 30;
+          if (govFastFrames >= 60 && curDpr < maxMobDpr - 0.005) {
+            curDpr = Math.min(maxMobDpr, +(curDpr + 0.05).toFixed(2));
+            renderer.setPixelRatio(curDpr);
+            renderer.setSize(lastResizeW, lastResizeH, false);
+            govFastFrames = 0;
+          }
+        } else {
+          govFastFrames = 0;
+        }
+      }
+    }
     waterElapsed += dt;
     scrubWindBoost = Math.max(0, scrubWindBoost - dt * 0.18);
     trees.windUniforms.uWindAmp.value = Math.min(0.42, windAmp + scrubWindBoost);
