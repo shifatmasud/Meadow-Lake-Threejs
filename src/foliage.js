@@ -10,6 +10,9 @@ import {
   OAK_CONTACT_AO_GLSL,
   REAL_SCANS,
   WATER_LEVEL,
+  getTerrainDataTexture,
+  MOBILE_GRADE_UNIFORMS,
+  MOBILE_FILMIC_GRADE_GLSL,
 } from './assets.js';
 
 // =========================================================================
@@ -84,13 +87,13 @@ function createBlossomTexture(isMobile = false) {
   ctx.fillRect(0, vSize - 24, 24, 24);
   ctx.restore();
 
-  // Sharpen alpha cutout edges so foreground petals read crisply without soft fringe
+  // Smooth alpha cutout edges so foreground petals read cleanly without harsh white pixel sparkles
   const imgData = ctx.getImageData(0, 0, size, size);
   const d = imgData.data;
   for (let i = 0; i < d.length; i += 4) {
     const a = d[i + 3];
     if (a > 0 && a < 255) {
-      d[i + 3] = a < 96 ? 0 : Math.min(255, Math.round((a - 96) * 2.1));
+      d[i + 3] = a < 48 ? 0 : Math.min(255, Math.round((a - 48) * 1.28));
     }
   }
   ctx.putImageData(imgData, 0, 0);
@@ -174,24 +177,25 @@ function createDenseGrassTuftTexture(isMobile = false) {
 
   // Helper to paint a single tapering curved grass blade from root (y=vSize) upward
   function drawBlade(bx, h, lean, baseW, hueShift, alpha = 1.0) {
+    const clampedH = Math.min(h, vSize - 16);
     const tipX = bx + lean;
-    const tipY = vSize - h;
+    const tipY = vSize - clampedH;
     const ctrlX = bx + lean * 0.36;
-    const ctrlY = vSize - h * 0.58;
+    const ctrlY = vSize - clampedH * 0.58;
 
     const grad = ctx.createLinearGradient(bx, vSize, tipX, tipY);
-    // Harmonized Lake District fescue gradient: deep emerald-moss root -> natural olive-emerald mid -> warm olive-gold tips (no harsh mustard!)
-    const r0 = Math.round(44 + hueShift * 7);
-    const g0 = Math.round(72 + hueShift * 6);
-    const b0 = Math.round(32 - hueShift * 3);
+    // Seamless rolling-hill tuft gradient: soft mid-olive base matching hill terrain -> sunlit emerald-lime tips (zero dark horizontal base stripe!)
+    const r0 = Math.round(56 + hueShift * 7);
+    const g0 = Math.round(92 + hueShift * 7);
+    const b0 = Math.round(28 - hueShift * 2);
 
-    const r1 = Math.round(76 + hueShift * 9);
-    const g1 = Math.round(112 + hueShift * 7);
-    const b1 = Math.round(48 - hueShift * 4);
+    const r1 = Math.round(74 + hueShift * 9);
+    const g1 = Math.round(116 + hueShift * 8);
+    const b1 = Math.round(35 - hueShift * 3);
 
-    const r2 = Math.round(124 + hueShift * 10);
-    const g2 = Math.round(152 + hueShift * 7);
-    const b2 = Math.round(78 - hueShift * 4);
+    const r2 = Math.round(118 + hueShift * 10);
+    const g2 = Math.round(162 + hueShift * 9);
+    const b2 = Math.round(52 - hueShift * 4);
 
     grad.addColorStop(0.0,  `rgba(${r0}, ${g0}, ${b0}, ${alpha})`);
     grad.addColorStop(0.46, `rgba(${r1}, ${g1}, ${b1}, ${alpha})`);
@@ -206,44 +210,47 @@ function createDenseGrassTuftTexture(isMobile = false) {
     ctx.fill();
   }
 
-  // Layer 0: Rich low basal thatch mat (bottom ~22%) so widened silhouettes stay dense & grounded with zero sparse base gaps
-  for (let i = 0; i < 24; i++) {
-    const u = (i + 0.1 + rng() * 0.8) / 24;
-    const bx = 14 + u * (vSize - 28);
-    const h = 95 + rng() * 115;
-    const lean = (u - 0.5) * 65 + (rng() - 0.5) * 85;
-    const baseW = 24 + rng() * 16;
-    drawBlade(bx, h, lean, baseW, (rng() - 0.6) * 1.1, 0.99);
+  // Layer 0: Lush full-width woven basal thatch mat (full base-to-mid coverage with zero empty alpha gaps!)
+  for (let i = 0; i < 38; i++) {
+    const u = (i + 0.08 + rng() * 0.84) / 38;
+    const edgeEnv = 0.62 + 0.38 * Math.sin(u * Math.PI);
+    const bx = 8 + u * (vSize - 16);
+    const h = (135 + rng() * 155) * edgeEnv;
+    const lean = (u - 0.5) * 76 + (rng() - 0.5) * 90;
+    const baseW = (26 + rng() * 16) * (0.80 + 0.20 * edgeEnv);
+    drawBlade(bx, h, lean, baseW, (rng() - 0.55) * 1.1, 1.0);
   }
 
-  // Layer 1: 60 dense dark cool basal thatch & crisscrossing under-blades (fills lower 75% with zero gaps)
-  for (let i = 0; i < 60; i++) {
-    const u = (i + rng() * 0.8) / 60;
-    const bx = 16 + u * (vSize - 32);
-    const h = 155 + rng() * 215;
-    const lean = (u - 0.5) * 95 + (rng() - 0.5) * 105;
-    const baseW = 19 + rng() * 14;
-    drawBlade(bx, h, lean, baseW, (rng() - 0.5) * 1.4, 0.98);
+  // Layer 1: 82 dense mid-canopy crisscrossing meadow blades (unbroken lush English grassland wall-to-wall fill)
+  for (let i = 0; i < 82; i++) {
+    const u = (i + 0.06 + rng() * 0.88) / 82;
+    const edgeEnv = 0.58 + 0.42 * Math.sin(u * Math.PI);
+    const bx = 8 + u * (vSize - 16);
+    const h = (195 + rng() * 235) * edgeEnv;
+    const lean = (u - 0.5) * 105 + (rng() - 0.5) * 110;
+    const baseW = 16 + rng() * 12;
+    drawBlade(bx, h, lean, baseW, (rng() - 0.48) * 1.4, 0.99);
   }
 
-  // Layer 2: 84 dense overlapping gracefully curving meadow fescue blades
-  const mainBlades = 84;
+  // Layer 2: 136 fine swirling wind-laid meadow blades (feathery sunlit crown + dense interlocking woven body)
+  const mainBlades = 136;
   for (let i = 0; i < mainBlades; i++) {
-    const u = (i + 0.12 + rng() * 0.76) / mainBlades;
-    const bx = 16 + u * (vSize - 32);
-    const archEnv = 0.72 + 0.28 * Math.sin(u * Math.PI);
-    const h = (255 + rng() * 235) * archEnv;
-    const outward = (u - 0.5) * 140;
-    const lean = outward + (rng() - 0.5) * 125;
-    const baseW = 10.5 + rng() * 9.0;
-    drawBlade(bx, h, lean, baseW, (rng() - 0.45) * 1.8, 1.0);
+    const u = (i + 0.08 + rng() * 0.84) / mainBlades;
+    const bx = 6 + u * (vSize - 12);
+    const archEnv = 0.50 + 0.50 * Math.sin(u * Math.PI);
+    const h = (215 + rng() * 278) * archEnv;
+    const swirlBias = 52.0 + Math.sin(u * Math.PI * 1.6) * 46.0;
+    const outward = (u - 0.5) * 130;
+    const lean = outward + swirlBias + (rng() - 0.5) * 105;
+    const baseW = 8.4 + rng() * 7.2;
+    drawBlade(bx, h, lean, baseW, (rng() - 0.40) * 1.8, 1.0);
   }
 
   // Layer 3: 12 delicate tall meadow fescue seed heads / golden-ochre panicles
   for (let s = 0; s < 12; s++) {
     const u = (s + 0.5 + (rng() - 0.5) * 0.5) / 12;
     const bx = 54 + u * (vSize - 108);
-    const h = 350 + rng() * 135;
+    const h = Math.min(350 + rng() * 135, vSize - 22);
     const lean = (u - 0.5) * 110 + (rng() - 0.5) * 70;
     const tipX = bx + lean;
     const tipY = vSize - h;
@@ -273,10 +280,19 @@ function createDenseGrassTuftTexture(isMobile = false) {
   }
   ctx.restore();
 
-  // Bleed-fill transparent alpha=0 pixels with olive-meadow green (58, 86, 36) to kill pale mipmap halo strips on far slopes
+  // Force top 6 rows (y < 6, corresponding to v = 1.0 after flipY) to alpha = 0 so no black top-edge line can ever appear,
+  // and bleed-fill transparent pixels with olive-meadow green (58, 86, 36) to kill pale mipmap halo strips on far slopes
   const imgData = ctx.getImageData(0, 0, size, size);
   const d = imgData.data;
+  const topClearBytes = 6 * size * 4;
   for (let i = 0; i < d.length; i += 4) {
+    if (i < topClearBytes) {
+      d[i] = 58;
+      d[i + 1] = 86;
+      d[i + 2] = 36;
+      d[i + 3] = 0;
+      continue;
+    }
     const a = d[i + 3];
     if (a === 0) {
       d[i] = 58;
@@ -292,6 +308,8 @@ function createDenseGrassTuftTexture(isMobile = false) {
   c.width = 0; c.height = 0;
   const tex = new THREE.DataTexture(d, size, size, THREE.RGBAFormat);
   tex.flipY = true;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -303,11 +321,92 @@ function createDenseGrassTuftTexture(isMobile = false) {
 }
 
 // =========================================================================
+// 3B. CLEAN 64x256 PROCEDURAL PARALLEL-VEIN BOTANICAL BLADE TEXTURE
+// =========================================================================
+function createBotanicalBladeTexture() {
+  const w = 64, h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+
+  // Neutral high-key botanical base so vertex color chlorophyll gradient stays clean & speckle-free
+  const baseGrad = ctx.createLinearGradient(0, 0, w, 0);
+  baseGrad.addColorStop(0.00, '#c8d2c0');
+  baseGrad.addColorStop(0.14, '#e6ece0');
+  baseGrad.addColorStop(0.42, '#f2f6ec');
+  baseGrad.addColorStop(0.50, '#ffffff'); // Crisp sunlit central midrib sheen
+  baseGrad.addColorStop(0.58, '#f2f6ec');
+  baseGrad.addColorStop(0.86, '#e6ece0');
+  baseGrad.addColorStop(1.00, '#c8d2c0');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle longitudinal parallel vascular veins (monocot fescue leaf venation, strictly >= #b4c2a6 so zero dark streaks)
+  const veins = [8, 14, 20, 26, 38, 44, 50, 56];
+  for (let i = 0; i < veins.length; i++) {
+    const vx = veins[i];
+    ctx.fillStyle = (i % 2 === 0) ? 'rgba(168, 186, 154, 0.22)' : 'rgba(182, 198, 168, 0.16)';
+    ctx.fillRect(vx, 0, 1.5, h);
+    ctx.fillStyle = 'rgba(255, 255, 248, 0.16)';
+    ctx.fillRect(vx + 1.5, 0, 1.0, h);
+  }
+
+  // Soft central midrib ridge highlight + subtle longitudinal groove (never dark)
+  ctx.fillStyle = 'rgba(255, 255, 250, 0.34)';
+  ctx.fillRect(30, 0, 4, h);
+  ctx.fillStyle = 'rgba(168, 184, 152, 0.16)';
+  ctx.fillRect(28.5, 0, 1.5, h);
+  ctx.fillRect(34, 0, 1.5, h);
+
+  // Very gentle root-to-tip sheen progression (keeps all texels >= #b4c2a6)
+  const vGrad = ctx.createLinearGradient(0, h, 0, 0);
+  vGrad.addColorStop(0.0, 'rgba(160, 176, 144, 0.10)');
+  vGrad.addColorStop(0.35, 'rgba(255, 255, 255, 0.0)');
+  vGrad.addColorStop(1.0, 'rgba(255, 255, 242, 0.10)');
+  ctx.fillStyle = vGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// =========================================================================
 // 4. REAL-DATA GRASS & FLORA SHADER (SELF-SHADOW AO + HONEY-AMBER SSS + CLOUD SHADOWS)
 // =========================================================================
 function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUniforms, cacheTag, opts = {}) {
-  const { hScale = 0.34, hazeStart = 56.0, hazeEnd = 165.0, hazeMax = 0.66, petalShading = false, fadeFarDist = false, meadowMacroField = false, taperFarHill = false, topDownSplay = false, grazingFix = false, camFaceNormal = false, mobileDistComp = false, isMobile = false } = opts;
-  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v26-${cacheTag}-${isMobile ? 'm' : 'd'}`;
+  const {
+    hScale = 0.34,
+    hazeStart = 56.0,
+    hazeEnd = 165.0,
+    hazeMax = 0.66,
+    petalShading = false,
+    fadeFarDist = false,
+    meadowMacroField = false,
+    taperFarHill = false,
+    topDownSplay = false,
+    grazingFix = false,
+    normalMode = 'up', // 'up' | 'vfold3d' | 'tuft2d' | 'petal'
+    softScanMap = false,
+    lodFadeOut = null, // [startDist, endDist] for Tier-1 near 3D grass
+    lodFadeIn = null,  // [startDist, endDist] for Tier-2 2D cutout tufts
+    cameraSmartLod3D = false,
+    patchSize = 24.0,
+    terrainDataTex = null,
+    bladeViewFatten = false,
+    mobileDistComp = false,
+    isMobile = false,
+  } = opts;
+
+  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v39-swirl6-${cacheTag}-${isMobile ? 'm' : 'd'}`;
   const hazeColor = new THREE.Color('#b8d8f0');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -321,14 +420,131 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
     shader.uniforms.uHazeColor = { value: hazeColor };
     shader.uniforms.uHScale = { value: hScale };
     shader.uniforms.uHazeParams = { value: new THREE.Vector3(hazeStart, hazeEnd, hazeMax) };
+    shader.uniforms.uInReflPass = MOBILE_GRADE_UNIFORMS.uInReflPass;
+    if (cameraSmartLod3D && terrainDataTex) {
+      shader.uniforms.uTerrainMap = { value: terrainDataTex };
+      shader.uniforms.uPatchSize = { value: patchSize };
+    }
+
+    const lodOutCode = lodFadeOut
+      ? (cameraSmartLod3D
+        ? `float lodJitOut = (mfHash(wrappedXZ * 1.13 + vec2(7.3, -4.1)) - 0.5) * ${isMobile ? '1.6' : '1.8'};
+           float lodOutScale = 1.0 - smoothstep(${lodFadeOut[0].toFixed(2)}, ${lodFadeOut[1].toFixed(2)}, camInstDist + lodJitOut);
+           if (smartCulled || lodOutScale < 0.02) { transformed = vec3(0.0); } else { transformed.y *= (0.50 + 0.50 * shoreTaper) * lodOutScale; transformed.xz *= (0.68 + 0.32 * shoreTaper) * mix(0.35, 1.0, sqrt(lodOutScale)); }`
+        : `float lodJitOut = (mfHash(instOrigin.xz * 1.13 + vec2(7.3, -4.1)) - 0.5) * 2.0;
+           float lodOutScale = 1.0 - smoothstep(${lodFadeOut[0].toFixed(2)}, ${lodFadeOut[1].toFixed(2)}, camInstDist + lodJitOut);
+           if (lodOutScale < 0.02) { transformed = vec3(0.0); } else { transformed.y *= lodOutScale; transformed.xz *= mix(0.35, 1.0, sqrt(lodOutScale)); }`)
+      : '';
+
+    const lodInCode = lodFadeIn
+      ? `float lodJitIn = (mfHash(instOrigin.xz * 1.13 + vec2(7.3, -4.1)) - 0.5) * 2.0;
+         float tdShiftIn = smoothstep(0.68, 0.90, abs(normalize(cameraPosition - instOrigin).y)) * 2.4;
+         float t2Ramp = smoothstep(${lodFadeIn[0].toFixed(2)} + tdShiftIn, ${lodFadeIn[1].toFixed(2)} + tdShiftIn, camInstDist + lodJitIn);
+         if (t2Ramp < 0.02) { transformed = vec3(0.0); } else { transformed.y *= t2Ramp; transformed.xz *= mix(0.35, 1.0, sqrt(t2Ramp)); }`
+      : '';
+
+    let worldNormExpr = 'vec3(0.0, 1.0, 0.0)';
+    if (normalMode === 'vfold3d') {
+      worldNormExpr = 'normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal)';
+    } else if (normalMode === 'petal' || petalShading) {
+      worldNormExpr = 'normalize(mix(vec3(0.0, 1.0, 0.0), normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal), 0.86))';
+    } else if (normalMode === 'tuft2d') {
+      worldNormExpr = 'vec3(0.0, 1.0, 0.0)';
+    }
+
+    let fragNormalOverride = `vec3 folShadeN = vec3(0.0, 1.0, 0.0);
+normal = normalize((viewMatrix * vec4(folShadeN, 0.0)).xyz);`;
+    if (normalMode === 'vfold3d') {
+      fragNormalOverride = `vec3 bentN = normalize(vFolWorldNorm);
+bentN.y = max(bentN.y, 0.75);
+vec3 folShadeN = normalize(mix(vec3(0.0, 1.0, 0.0), normalize(bentN), 0.25));
+normal = normalize((viewMatrix * vec4(folShadeN, 0.0)).xyz);`;
+    } else if (normalMode === 'tuft2d') {
+      fragNormalOverride = `vec3 camFaceN = normalize(cameraPosition - vFolWorldPos);
+vec3 folShadeN = normalize(mix(vec3(0.0, 1.0, 0.0), camFaceN, 0.08));
+normal = normalize((viewMatrix * vec4(folShadeN, 0.0)).xyz);`;
+    } else if (normalMode === 'petal' || petalShading) {
+      fragNormalOverride = `vec3 folShadeN = normalize(vFolWorldNorm);
+normal = normalize((viewMatrix * vec4(folShadeN, 0.0)).xyz);`;
+    }
+
+    const mapFragCode = softScanMap
+      ? `#ifdef USE_MAP
+         vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+         float scanL = dot(sampledDiffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+         vec3 normScan = sampledDiffuseColor.rgb / max(scanL, 0.08);
+         vec3 subtleTex = mix(vec3(1.0), clamp(normScan * mix(0.84, 1.18, clamp(scanL * 1.55, 0.0, 1.0)), 0.72, 1.24), 0.34);
+         diffuseColor.rgb *= subtleTex;
+         #endif`
+      : (petalShading
+        ? `#ifdef USE_MAP
+           vec4 sampledDiffuseColor = texture2D( map, vMapUv, 0.12 );
+           diffuseColor *= sampledDiffuseColor;
+           #endif`
+        : '#include <map_fragment>');
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nuniform float uTime;\nuniform float uWindAmp;\nuniform float uHScale;\nvarying vec3 vFolWorldPos;\nvarying vec3 vFolWorldNorm;\nvarying float vFolH;\nvarying float vPetalFade;\nvarying float vOakAO;\nvarying vec3 vMacroTint;\nvarying float vHillTaper;\nvarying float vCloudShadow;\n${CLOUD_SHADOW_GLSL}\n${OAK_CONTACT_AO_GLSL}\nfloat mfHash(vec2 p){vec3 a=fract(vec3(p.xyx)*vec3(0.1031,0.1030,0.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}\nfloat mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return mix(mix(mfHash(i),mfHash(i+vec2(1.0,0.0)),u.x),mix(mfHash(i+vec2(0.0,1.0)),mfHash(i+vec2(1.0,1.0)),u.x),u.y);}`)
+      .replace('#include <common>', `#include <common>
+uniform float uTime;
+uniform float uWindAmp;
+uniform float uHScale;
+${cameraSmartLod3D ? 'uniform sampler2D uTerrainMap;\nuniform float uPatchSize;' : ''}
+${bladeViewFatten ? 'attribute float aBladeSide;\nattribute vec2 aBladeAxis;' : ''}
+varying vec3 vFolWorldPos;
+varying vec3 vFolWorldNorm;
+varying float vFolH;
+varying float vPetalFade;
+varying float vOakAO;
+varying vec3 vMacroTint;
+varying float vHillTaper;
+varying float vCloudShadow;
+${CLOUD_SHADOW_GLSL}
+${OAK_CONTACT_AO_GLSL}
+float mfHash(vec2 p){vec3 a=fract(vec3(p.xyx)*vec3(0.1031,0.1030,0.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
+float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return mix(mix(mfHash(i),mfHash(i+vec2(1.0,0.0)),u.x),mix(mfHash(i+vec2(0.0,1.0)),mfHash(i+vec2(1.0,1.0)),u.x),u.y);}`)
       .replace('#include <begin_vertex>', /* glsl */ `
         #include <begin_vertex>
-        vFolH = clamp((position.y + 0.08) / uHScale, 0.0, 1.0);
-        vec3 instOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-        float camInstDist = length(cameraPosition - instOrigin);
+        vFolH = clamp((position.y + ${bladeViewFatten ? '0.10' : '0.06'}) / uHScale, 0.0, 1.0);
+        ${cameraSmartLod3D ? `vec2 baseXZ = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz;
+        vec2 rawCamFwdXZ = vec2(-viewMatrix[0][2], -viewMatrix[2][2]);
+        float camFwdLen = length(rawCamFwdXZ);
+        vec2 camFwdXZ = camFwdLen > 0.001 ? (rawCamFwdXZ / camFwdLen) : vec2(0.0, -1.0);
+        vec2 patchCenterXZ = cameraPosition.xz + camFwdXZ * (uPatchSize * 0.32);
+        vec2 wrappedXZ = baseXZ + floor((patchCenterXZ - baseXZ) / uPatchSize + 0.5) * uPatchSize;
+        vec2 terrUv = clamp(vec2((wrappedXZ.x + 115.0) / 230.0, (wrappedXZ.y + 173.0) / 210.0), vec2(0.002), vec2(0.998));
+        vec4 terrSample = texture2D(uTerrainMap, terrUv);
+        float groundY = terrSample.r;
+        float pondSd = terrSample.g;
+        vec3 wrapDelta = vec3(wrappedXZ.x - baseXZ.x, groundY - 0.05, wrappedXZ.y - baseXZ.y);
+        vec3 instOrigin = vec3(wrappedXZ.x, groundY - 0.05, wrappedXZ.y);
+        float camInstDist = length(cameraPosition - vec3(wrappedXZ.x, groundY, wrappedXZ.y));
+        bool smartCulled = (pondSd < 0.14) || (groundY < 0.04) || (wrappedXZ.y < -68.0) || (wrappedXZ.y > 26.0) || (abs(wrappedXZ.x) > 58.0);
+        float shoreTaper = smoothstep(0.14, 0.48, pondSd);` : `vec3 instOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float camInstDist = length(cameraPosition - instOrigin);`}
+        ${bladeViewFatten ? `{
+          // Ghost of Tsushima view-space edge-on blade fattening: keeps every 3D blade unbroken & curvy from every angle!
+          vec3 bladeRootSideW = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * vec3(aBladeAxis.x, 0.0, aBladeAxis.y));
+          vec3 toCamW = normalize(cameraPosition - instOrigin);
+          vec3 toCamHoriz = length(toCamW.xz) > 0.001 ? normalize(vec3(toCamW.x, 0.0, toCamW.z)) : vec3(0.0, 0.0, 1.0);
+          vec3 camRightW = vec3(toCamHoriz.z, 0.0, -toCamHoriz.x);
+          float alignC = dot(bladeRootSideW, camRightW);
+          float edgeOn = 1.0 - smoothstep(0.18, 0.78, abs(alignC));
+          float sgn = alignC >= 0.0 ? 1.0 : -1.0;
+          float tipTaper = pow(max(0.0, 1.0 - uv.y), 0.92);
+          float distBoost = mix(1.0, 1.45, smoothstep(2.5, 11.0, camInstDist));
+          float edgePad = ${isMobile ? '0.0078' : '0.0092'} * tipTaper * edgeOn * distBoost;
+          // Enforce sleek minimum screen-space half-width (camDist * 0.00145) on slender upper blade tips so tips stay hair-fine without 1px dotted stippling
+          float estGeomHW = ${isMobile ? '0.0084' : '0.0104'} * tipTaper;
+          float minScreenHW = camInstDist * 0.00145;
+          float tipScreenPad = max(0.0, minScreenHW - estGeomHW) * smoothstep(0.24, 0.72, uv.y);
+          float totalPad = max(edgePad, tipScreenPad);
+          vec3 localCamRight = transpose(mat3(instanceMatrix)) * camRightW;
+          localCamRight.y = 0.0;
+          float lcrL = length(localCamRight);
+          if (lcrL > 0.0001 && abs(aBladeSide) > 0.01) {
+            transformed.xz += (localCamRight.xz / lcrL) * (aBladeSide * sgn * totalPad);
+          }
+        }` : ''}
         vPetalFade = ${fadeFarDist ? '(1.0 - smoothstep(16.0, 34.0, camInstDist)) * smoothstep(5.4, 6.8, camInstDist)' : '1.0'};
         vOakAO = ${petalShading ? '1.0' : 'getOakTrunkContactAO(instOrigin)'};
         vCloudShadow = getVolumetricCloudShadow(instOrigin);
@@ -336,7 +552,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
         float topDownAmt = smoothstep(0.32, 0.82, abs(viewDirInst.y));
         vec3 worldCardNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
         float edgeDot = abs(dot(worldCardNorm, viewDirInst));
-        float edgeFactor = (1.0 - smoothstep(0.06, 0.54, edgeDot)) * (1.0 - topDownAmt * 0.35);
+        float edgeFactor = (1.0 - smoothstep(0.06, 0.54, edgeDot)) * (1.0 - topDownAmt * 0.85);
         float upperMask = smoothstep(0.0, 0.85, vFolH);
         if (edgeFactor > 0.001 && upperMask > 0.001) {
           vec3 viewHoriz = length(viewDirInst.xz) > 0.001 ? normalize(vec3(viewDirInst.x, 0.0, viewDirInst.z)) : vec3(0.0, 0.0, 1.0);
@@ -349,35 +565,67 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
             vec3 localCardTan = normalize(vec3(objectNormal.z, 0.0, -objectNormal.x));
             if (dot(localCardTan, localCamRight) < 0.0) localCamRight = -localCamRight;
             float cardSide = (uv.x - 0.5) * 2.0;
-            transformed.xz += localCamRight.xz * (cardSide * 0.44 * edgeFactor * upperMask);
+            transformed.xz += localCamRight.xz * (cardSide * 0.24 * edgeFactor * upperMask);
           }
         }` : ''}
         ${topDownSplay ? `vec3 toCam = normalize(cameraPosition - instOrigin);
-        float topDown = smoothstep(0.32, 0.82, abs(toCam.y));
-        if (topDown > 0.001 && vFolH > 0.1) {
+        float topDown = smoothstep(0.58, 0.88, abs(toCam.y));
+        if (topDown > 0.001 && vFolH > 0.08) {
           float rLen = length(transformed.xz);
           vec2 rDir = rLen > 0.001 ? transformed.xz / rLen : vec2(0.0, 1.0);
-          float splayMask = smoothstep(0.10, 0.95, vFolH) * topDown;
-          transformed.xz += rDir * (0.34 * splayMask);
-          transformed.y *= mix(1.0, 0.78, splayMask * 0.65);
+          float splayMask = smoothstep(0.08, 0.95, vFolH) * topDown;
+          transformed.xz += rDir * (0.46 * splayMask);
+          transformed.y *= mix(1.0, 0.62, splayMask);
         }` : ''}
         ${mobileDistComp ? `float distComp = 1.0 + 0.18 * smoothstep(12.0, 44.0, camInstDist);
         transformed.xz *= distComp;
         transformed.y *= mix(1.0, distComp, 0.55);` : ''}
         ${fadeFarDist ? 'transformed *= vPetalFade;' : ''}
-        ${taperFarHill ? 'float instJit = (mfHash(instOrigin.xz * 0.73 + vec2(11.3, -7.1)) - 0.5) * 14.0; float contourWave = (mfNoise(instOrigin.xz * 0.045) - 0.5) * 9.0; float hillTaper = 1.0 - smoothstep(52.0, 70.0, -instOrigin.z + instJit + contourWave); vHillTaper = hillTaper; if (hillTaper < 0.025) { transformed = vec3(0.0); } else { transformed.y *= hillTaper; transformed.xz *= mix(0.15, 1.0, sqrt(hillTaper)); }' : 'vHillTaper = 1.0;'}
+        ${lodOutCode}
+        ${lodInCode}
+        ${taperFarHill ? 'float instJit = (mfHash(instOrigin.xz * 0.73 + vec2(11.3, -7.1)) - 0.5) * 14.0; float contourWave = (mfNoise(instOrigin.xz * 0.045) - 0.5) * 9.0; float hillTaper = 1.0 - smoothstep(56.0, 74.0, -instOrigin.z + instJit + contourWave); vHillTaper = hillTaper; if (hillTaper < 0.025) { transformed = vec3(0.0); } else { transformed.y *= hillTaper; transformed.xz *= mix(0.15, 1.0, sqrt(hillTaper)); }' : 'vHillTaper = 1.0;'}
+        float bend = pow(max(vFolH, 0.0), 1.45);
+        ${cameraSmartLod3D ? `{
+          // Gentle progressive world-space 2D flow-field sweep (0.18..0.25m mobile / 0.20..0.28m desktop * pow(vFolH, 1.45)) for silky continuous arcs with zero elbows!
+          float flowAngW = mfNoise(instOrigin.xz * 0.16) * 6.2831853
+                         + (mfNoise(instOrigin.xz * 0.40 + vec2(4.1, -2.7)) - 0.5) * 0.85;
+          vec2 flowDirW = vec2(cos(flowAngW), sin(flowAngW));
+          vec3 localFlow = transpose(mat3(instanceMatrix)) * vec3(flowDirW.x, 0.0, flowDirW.y);
+          localFlow.y = 0.0;
+          float lfLen = length(localFlow);
+          vec2 localFlowDir = lfLen > 0.001 ? (localFlow.xz / lfLen) : flowDirW;
+          float flowSweep = mix(${isMobile ? '0.18, 0.25' : '0.20, 0.28'}, mfHash(instOrigin.xz * 1.9 + vec2(2.3, -5.7)));
+          transformed.xz += localFlowDir * (flowSweep * bend);
+          transformed.y -= flowSweep * 0.08 * bend;
+        }` : ''}
         float gustWave = sin(uTime * 1.45 + dot(instOrigin.xz, vec2(0.22, 0.16))) * 0.65
                        + sin(uTime * 2.35 + dot(instOrigin.xz, vec2(0.54, -0.38)) + position.x * 1.4) * 0.35;
-        float bend = vFolH * vFolH;
         float amp = (0.12 + uWindAmp * 1.25) * bend;
         transformed.x += gustWave * 0.18 * amp;
         transformed.z += cos(uTime * 1.20 + dot(instOrigin.xz, vec2(0.30, 0.24))) * 0.11 * amp;
         transformed.y -= abs(gustWave) * 0.04 * amp;
       `)
+      .replace('#include <project_vertex>', cameraSmartLod3D ? /* glsl */ `
+        vec4 mvPosition = vec4( transformed, 1.0 );
+        #ifdef USE_INSTANCING
+          mvPosition = instanceMatrix * mvPosition;
+        #endif
+        mvPosition.xyz += wrapDelta;
+        mvPosition = modelViewMatrix * mvPosition;
+        gl_Position = projectionMatrix * mvPosition;
+      ` : '#include <project_vertex>')
       .replace('#include <worldpos_vertex>', /* glsl */ `
-        #include <worldpos_vertex>
-        vFolWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
-        vFolWorldNorm = ${camFaceNormal ? 'normalize(cameraPosition - vFolWorldPos)' : (petalShading ? 'normalize(mix(vec3(0.0, 1.0, 0.0), normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal), 0.86))' : (grazingFix ? 'normalize(mix(normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal), vec3(0.0, 1.0, 0.0), 0.84))' : 'vec3(0.0, 1.0, 0.0)'))};
+        ${cameraSmartLod3D ? `#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
+          vec4 worldPosition = vec4( transformed, 1.0 );
+          #ifdef USE_INSTANCING
+            worldPosition = instanceMatrix * worldPosition;
+          #endif
+          worldPosition.xyz += wrapDelta;
+          worldPosition = modelMatrix * worldPosition;
+        #endif
+        vFolWorldPos = (modelMatrix * (instanceMatrix * vec4(transformed, 1.0) + vec4(wrapDelta, 0.0))).xyz;` : `#include <worldpos_vertex>
+        vFolWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;`}
+        vFolWorldNorm = ${worldNormExpr};
         ${meadowMacroField ? `{
           // Enriched 8m-25m world-space FBM pasture patching (golden-straw swells, olive-sage drifts, emerald clover hollows)
           vec2 mWarp = vec2(
@@ -394,13 +642,13 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
           float tipBias = smoothstep(0.35, 0.95, vFolH);
           vec3 mt = mix(vec3(1.0), vec3(0.74, 0.97, 0.78), mClover * 0.54);
           mt = mix(mt, vec3(0.86, 0.96, 0.92), mSage * 0.40);
-          mt = mix(mt, mix(vec3(1.18, 1.08, 0.76), vec3(1.34, 1.18, 0.68), tipBias), mStraw * 0.58);
+          mt = mix(mt, mix(vec3(1.16, 1.07, 0.76), vec3(1.28, 1.15, 0.70), tipBias), mStraw * 0.52);
           float fgMask = smoothstep(2.0, 10.5, instOrigin.z);
           float mgMask = smoothstep(4.0, 18.0, -instOrigin.z);
           float farMatch = smoothstep(48.0, 66.0, -instOrigin.z);
           mt = mix(mt, vec3(1.0), farMatch * 0.82);
-          mt *= mix(vec3(1.0), vec3(0.78, 0.87, 0.95), fgMask);
-          mt *= mix(vec3(1.0), vec3(1.08, 1.05, 0.94), mgMask);
+          mt *= mix(vec3(1.0), vec3(0.84, 0.91, 0.95), fgMask);
+          mt *= mix(vec3(1.0), vec3(1.06, 1.04, 0.95), mgMask);
           vMacroTint = mt;
         }` : 'vMacroTint = vec3(1.0);'}
       `);
@@ -413,7 +661,9 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
         uniform float uSssAmt;
         uniform vec3 uHazeColor;
         uniform vec3 uHazeParams;
+        uniform float uInReflPass;
         varying vec3 vFolWorldPos;
+        ${isMobile ? MOBILE_FILMIC_GRADE_GLSL : ''}
         varying vec3 vFolWorldNorm;
         varying float vFolH;
         varying float vPetalFade;
@@ -424,32 +674,41 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
       `)
       .replace('#include <map_fragment>', /* glsl */ `
         ${fadeFarDist ? 'if (vPetalFade < 0.04) discard;' : ''}
-        ${petalShading ? '#ifdef USE_MAP\n        vec4 sampledDiffuseColor = texture2D( map, vMapUv, -0.45 );\n        diffuseColor *= sampledDiffuseColor;\n        #endif' : '#include <map_fragment>'}
+        ${mapFragCode}
         ${fadeFarDist ? 'diffuseColor.a *= smoothstep(0.04, 0.30, vPetalFade);' : ''}
       `)
-      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>\n${camFaceNormal ? 'vec3 camFaceN = normalize(cameraPosition - vFolWorldPos);\nnormal = normalize((viewMatrix * vec4(camFaceN, 0.0)).xyz);' : `normal = normalize( ( viewMatrix * vec4( ${petalShading || grazingFix ? 'vFolWorldNorm' : 'vec3(0.0, 1.0, 0.0)'}, 0.0 ) ).xyz );`}`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+${fragNormalOverride}`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `
         #include <emissivemap_fragment>
-        ${petalShading ? '#ifdef USE_MAP\n        if (vMapUv.x < 0.085 && vMapUv.y < 0.085) { diffuseColor.rgb = vec3(0.13, 0.26, 0.085); }\n        #endif' : ''}
+        ${petalShading ? `#ifdef USE_MAP
+        if (vMapUv.x < 0.085 && vMapUv.y < 0.085) { diffuseColor.rgb = vec3(0.13, 0.26, 0.085); }
+        #endif` : ''}
         vec3 fV = normalize(cameraPosition - vFolWorldPos);
-        vec3 fN = ${camFaceNormal ? 'camFaceN' : 'normalize(vFolWorldNorm)'};
+        vec3 fN = folShadeN;
         // Real photographic vertical petal/blade shading + seamless hillslope albedo merge as Tier-2 tufts taper to 0 height
         float farTuftLift = ${petalShading ? '0.0' : 'max(smoothstep(48.0, 66.0, -vFolWorldPos.z), 1.0 - smoothstep(0.10, 0.85, vHillTaper))'};
-        float selfAO = mix(${petalShading ? '0.54, 1.12' : '0.82, 1.20'}, smoothstep(0.0, ${petalShading ? '0.72' : '0.62'}, vFolH));
-        ${petalShading ? '' : 'selfAO = mix(selfAO, 1.24, farTuftLift * 0.96);'}
-        vec3 rootCoolTint = mix(${petalShading ? 'vec3(0.70, 0.74, 0.84)' : 'vec3(0.78, 0.89, 0.82)'}, vec3(1.0), smoothstep(0.0, 0.50, vFolH));
+        float selfAO = mix(${petalShading ? '0.54, 1.10' : (normalMode === 'vfold3d' ? '0.62, 1.38' : '0.94, 1.12')}, smoothstep(0.0, ${petalShading ? '0.72' : (normalMode === 'vfold3d' ? '0.58' : '0.68')}, vFolH));
+        ${petalShading ? '' : 'selfAO = mix(selfAO, 1.14, farTuftLift * 0.96);'}
+        vec3 rootCoolTint = mix(${petalShading ? 'vec3(0.70, 0.74, 0.84)' : (normalMode === 'vfold3d' ? 'vec3(0.72, 0.86, 0.76)' : 'vec3(0.92, 0.97, 0.92)')}, vec3(1.0), smoothstep(0.0, 0.48, vFolH));
         ${petalShading ? '' : 'rootCoolTint = mix(rootCoolTint, vec3(1.02, 1.03, 0.96), farTuftLift);'}
         float cSh = vCloudShadow;
         ${petalShading ? 'float pLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); diffuseColor.rgb = mix(vec3(pLuma), diffuseColor.rgb, 0.83);' : ''}
         diffuseColor.rgb *= selfAO * rootCoolTint * mix(vec3(0.84, 0.90, 0.96), vec3(1.0), cSh) * vMacroTint;
-        ${petalShading ? '' : `{
-          // Seamless root-to-terrain grounding: bottom 25-30% melts into local meadow turf with subtle basal AO
-          float rootGroundMask = (1.0 - smoothstep(0.0, 0.30, vFolH)) * (1.0 - farTuftLift);
-          float basalAO = mix(0.78, 1.0, smoothstep(0.0, 0.28, vFolH));
-          vec3 localGroundCol = mix(vec3(0.052, 0.104, 0.022), vec3(0.082, 0.142, 0.030), smoothstep(0.0, 0.30, vFolH))
+        ${petalShading ? '' : (normalMode === 'vfold3d' ? `{
+          // Tier-1 3D blades: bottom 25% melts into deep shaded emerald ground thatch while upper 60% shines brightly!
+          float rootGroundMask = (1.0 - smoothstep(0.0, 0.28, vFolH)) * (1.0 - farTuftLift);
+          float basalAO = mix(0.68, 1.0, smoothstep(0.0, 0.28, vFolH));
+          vec3 localGroundCol = mix(vec3(0.015, 0.042, 0.007), vec3(0.034, 0.090, 0.013), smoothstep(0.0, 0.28, vFolH))
             * mix(vec3(0.84, 0.90, 0.96), vec3(1.0), cSh) * vMacroTint;
-          diffuseColor.rgb = mix(diffuseColor.rgb, localGroundCol, rootGroundMask * 0.56) * mix(1.0, basalAO, 1.0 - farTuftLift);
-        }`}
+          diffuseColor.rgb = mix(diffuseColor.rgb, localGroundCol, rootGroundMask * 0.50) * mix(1.0, basalAO, 1.0 - farTuftLift);
+        }` : `{
+          // Tier-2 hill tufts: blend lower 38% smoothly into underlying sunlit rolling hill albedo (eliminates horizontal base-stripe terracing!)
+          float rootGroundMask = (1.0 - smoothstep(0.0, 0.38, vFolH)) * (1.0 - farTuftLift);
+          vec3 hillBaseCol = mix(vec3(0.048, 0.086, 0.020), vec3(0.068, 0.104, 0.025), smoothstep(0.0, 0.38, vFolH))
+            * mix(vec3(0.84, 0.90, 0.96), vec3(1.0), cSh) * vMacroTint;
+          diffuseColor.rgb = mix(diffuseColor.rgb, hillBaseCol, rootGroundMask * 0.62);
+        }`)}
         ${petalShading ? '' : `if (farTuftLift > 0.005) {
           // Match tapering Tier-2 grass tufts tightly to underlying sunlit Lake District pasture albedo (zero horizontal cutoff line!)
           vec3 hillMatch = mix(vec3(0.078, 0.124, 0.032), vec3(0.112, 0.144, 0.035), smoothstep(0.15, 0.80, vFolH));
@@ -469,27 +728,28 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
           float inCastShadowF = 1.0 - sunLitMask;
 
           vec3 fV2 = normalize(cameraPosition - vFolWorldPos);
-          vec3 fN2 = ${camFaceNormal ? 'camFaceN' : 'normalize(vFolWorldNorm)'};
+          vec3 fN2 = folShadeN;
           float cSh2 = vCloudShadow;
-          float sunDot2 = clamp(dot(fN2, uSunDir), 0.0, 1.0);
           float wrapL2 = max(dot(fN2, uSunDir) * 0.65 + 0.35, 0.0);
           ${isMobile && !petalShading ? 'float blDot = clamp(dot(fV2, -uSunDir), 0.0, 1.0); float backL2 = blDot * blDot * smoothstep(0.05, 0.88, wrapL2);' : `float backL2 = pow(clamp(dot(fV2, -uSunDir), 0.0, 1.0), ${petalShading ? '2.0' : '2.4'}) * smoothstep(0.05, 0.88, wrapL2);`}
-          float tipTrans2 = smoothstep(${petalShading ? '0.16, 0.95' : '0.26, 0.98'}, vFolH);
-          float tipSheen2 = tipTrans2 * ${petalShading ? 'wrapL2 * 0.38' : 'wrapL2 * 0.24'};
-          ${isMobile && !petalShading ? '' : `vec3 fH2 = normalize(uSunDir + fV2);
-          float specSheen2 = min(pow(max(dot(fN2, fH2), 0.0), 16.0) * tipTrans2 * ${petalShading ? '0.24' : '0.13'}, ${petalShading ? '0.24' : '0.13'});
-          float grazing2 = min(pow(1.0 - max(dot(fN2, fV2), 0.0), 3.0) * max(dot(fV2, -uSunDir), 0.0), 0.40);`}
+          float tipTrans2 = smoothstep(${petalShading ? '0.16, 0.95' : '0.28, 0.98'}, vFolH);
+          float tipSheen2 = tipTrans2 * ${petalShading ? 'wrapL2 * 0.38' : 'wrapL2 * 0.20'};
+          ${isMobile && !petalShading && normalMode !== 'vfold3d' ? '' : `vec3 fH2 = normalize(uSunDir + fV2);
+          float cuticleArc2 = smoothstep(0.38, 0.62, vFolH) * (1.0 - smoothstep(0.88, 1.0, vFolH) * 0.28);
+          float specSheen2 = min(pow(max(dot(fN2, fH2), 0.0), ${normalMode === 'vfold3d' ? '18.0' : '16.0'}) * ${normalMode === 'vfold3d' ? 'cuticleArc2 * 0.24' : `tipTrans2 * ${petalShading ? '0.04' : '0.045'}`}, ${petalShading ? '0.04' : (normalMode === 'vfold3d' ? '0.24' : '0.045')});
+          float grazing2 = min(pow(1.0 - max(dot(fN2, fV2), 0.0), 3.0) * max(dot(fV2, -uSunDir), 0.0), 0.30);`}
 
-          // Restore vibrant warm afternoon sunlight (#fff0d4) on sunlit grass & translucent backlit petals
-          reflectedLight.directDiffuse += uSssCol * diffuseColor.rgb * (min(backL2 * ${petalShading ? '0.72, 0.52' : '0.48, 0.34'}) * tipTrans2 + tipSheen2 + ${petalShading ? '0.06' : '0.12'}) * uSssAmt * cSh2 * sunLitMask;
-          ${petalShading ? 'reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.941, 0.831) * (0.07 + 0.11 * wrapL2) * cSh2 * sunLitMask;' : 'float farTuftZ = smoothstep(50.0, 68.0, -vFolWorldPos.z); float mgSunLift = smoothstep(4.0, 22.0, -vFolWorldPos.z) * 0.12; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.945, 0.825) * (0.18 + mgSunLift + farTuftZ * 0.08 + tipTrans2 * mix(0.22, 0.10, farTuftZ)) * cSh2 * sunLitMask;'}
-          ${isMobile && !petalShading ? '' : `reflectedLight.directSpecular += vec3(1.0, 0.94, 0.78) * specSheen2 * uSssAmt * cSh2 * sunLitMask;
-          ${petalShading ? '' : 'reflectedLight.directDiffuse += vec3(1.0, 0.91, 0.64) * grazing2 * tipTrans2 * 0.16 * uSssAmt * cSh2 * sunLitMask;'}`}
+          // Balanced warm afternoon sunlight (#fff0d4) + warm yellow-green backlit subsurface scattering (SSS) on sunlit blades
+          reflectedLight.directDiffuse += uSssCol * diffuseColor.rgb * (min(backL2 * ${petalShading ? '0.72, 0.52' : '0.42, 0.28'}) * tipTrans2 + tipSheen2 + ${petalShading ? '0.06' : '0.09'}) * uSssAmt * cSh2 * sunLitMask;
+          ${petalShading ? '' : 'float warmBackSss = pow(clamp(dot(-fV2, uSunDir), 0.0, 1.0), 2.5) * 0.38 * vFolH; reflectedLight.directDiffuse += vec3(0.86, 0.96, 0.28) * diffuseColor.rgb * warmBackSss * cSh2 * sunLitMask;'}
+          ${petalShading ? 'reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.941, 0.831) * (0.06 + 0.09 * wrapL2) * cSh2 * sunLitMask;' : (normalMode === 'vfold3d' ? 'float upperArc = smoothstep(0.32, 0.92, vFolH); reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.955, 0.810) * (0.18 + upperArc * 0.34) * cSh2 * sunLitMask;' : 'float farTuftZ = smoothstep(50.0, 68.0, -vFolWorldPos.z); float mgSunLift = smoothstep(4.0, 22.0, -vFolWorldPos.z) * 0.10; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.945, 0.825) * (0.14 + mgSunLift + farTuftZ * 0.08 + tipTrans2 * mix(0.18, 0.08, farTuftZ)) * cSh2 * sunLitMask;')}
+          ${isMobile && !petalShading && normalMode !== 'vfold3d' ? '' : `reflectedLight.directSpecular += vec3(0.96, 1.00, 0.74) * specSheen2 * ${normalMode === 'vfold3d' ? '1.35' : 'uSssAmt'} * cSh2 * sunLitMask;
+          ${petalShading ? '' : 'reflectedLight.directDiffuse += vec3(0.94, 1.00, 0.62) * grazing2 * tipTrans2 * 0.14 * uSssAmt * cSh2 * sunLitMask;'}`}
 
-          // Airy sky-lit cast tree shadow floor: mix(0.32, 1.0, rawShadow) with cool #8ab4e8 sky fill + warm #4a5a2c grass bounce
+          // Airy sky-lit cast tree shadow floor (0.44) with cool #7ea8dc sky-blue ambient bounce + warm grass bounce
           ${petalShading
-            ? 'reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.78, 0.84, 0.96), inCastShadowF);'
-            : 'float tipCalm = mix(1.0, 0.86, smoothstep(0.55, 1.0, vFolH) * inCastShadowF); float shadowFloorLiftF = 1.0 - mix(0.32, 1.0, sunLitMask); reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.94, 1.08, 1.32) * tipCalm, inCastShadowF); reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.016, 0.024, 0.036)) * (vec3(0.147, 0.287, 0.578) * 0.66 + vec3(0.056, 0.092, 0.024) * 0.36) * shadowFloorLiftF * mix(0.86, 1.0, vFolH); reflectedLight.directDiffuse *= mix(0.80, 1.0, vOakAO); reflectedLight.indirectDiffuse *= mix(0.76, 1.0, vOakAO);'}
+            ? 'reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.82, 0.88, 0.98), inCastShadowF);'
+            : 'float tipCalm = mix(1.0, 0.90, smoothstep(0.55, 1.0, vFolH) * inCastShadowF); float shadowFloorLiftF = mix(0.44, 0.0, sunLitMask); reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.08, 1.22, 1.48) * tipCalm, inCastShadowF); reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.024, 0.036, 0.052)) * (vec3(0.210, 0.391, 0.715) * 0.88 + vec3(0.068, 0.112, 0.030) * 0.42) * shadowFloorLiftF * mix(0.88, 1.0, vFolH); reflectedLight.directDiffuse *= mix(0.84, 1.0, vOakAO); reflectedLight.indirectDiffuse *= mix(0.82, 1.0, vOakAO);'}
         }
       `)
       .replace('#include <fog_fragment>', /* glsl */ `
@@ -498,81 +758,155 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
         float expAerial = (1.0 - exp(-max(0.0, dist - 50.0) * 0.0075)) * 0.22;
         float aerial = max(expAerial, smoothstep(uHazeParams.x, uHazeParams.y, dist) * uHazeParams.z);
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, aerial);
+      `)
+      .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
+        ${isMobile ? 'if (uInReflPass < 0.5) { gl_FragColor.rgb = applyMobileFilmicGrade(gl_FragColor.rgb); }' : ''}
       `);
   };
 }
 
 // =========================================================================
-// 5. TIER-1 REAL-DATA FOREGROUND MEADOW FESCUE (PARABOLIC DROOP 30-70 DEG)
+// 5. TIER-1 SMOOTH 4-SEGMENT CONTINUOUS BEZIER 3D GRASS CLUMP (7 TRIS/BLADE)
 // =========================================================================
-function buildLongCurvy3DGrassGeo() {
-  const positions = [], normals = [], colors = [], indices = [];
-  const rng = createRng(19307);
-  const colRoot = new THREE.Color('#253a20');
-  const colLow  = new THREE.Color('#3f5d2d');
-  const colMid  = new THREE.Color('#506d34');
-  const colTip  = new THREE.Color('#728648');
+// Desktop: 11 smooth 4-seg blades/clump (77 tris/clump) x 2,150 clumps = 165,550 tris
+// Mobile:   9 smooth 4-seg blades/clump (63 tris/clump) x 1,050 clumps =  66,150 tris
+function buildLongCurvy3DGrassGeo(isMobile = false) {
+  const positions = [], normals = [], uvs = [], colors = [], bladeSides = [], bladeAxes = [], indices = [];
+  const rng = createRng(isMobile ? 29311 : 19307);
+
+  // Sunlit pastoral yellow-green / emerald-lime upper 60% (#5f8f26 -> #8cb83a) over deep shaded roots (#1a310e)
+  // plus ~12% dry golden-ochre straw/thatch blades (#8c7a3e -> #a69252)
+  const colRoot  = new THREE.Color('#1a310e');
+  const colLower = new THREE.Color('#3c661b');
+  const colMid   = new THREE.Color('#5f8f26');
+  const colTip   = new THREE.Color('#8cb83a');
+  // Compensated warm golden-tan dry straw (#b89b52-#d4ba6c post-tint after green instanceColor multiplication!)
+  const colStrawRoot = new THREE.Color().setRGB(0.32, 0.12, 0.14);
+  const colStrawMid  = new THREE.Color().setRGB(0.76, 0.27, 0.28);
+  const colStrawTip  = new THREE.Color().setRGB(1.06, 0.40, 0.44);
   const tmpC = new THREE.Color();
 
-  const bladeCount = 5;
-  const segs = 5; // 45 tris/clump: smooth continuous quadratic curve, zero polygonal kinks, <=250k budget!
-  for (let b = 0; b < bladeCount; b++) {
-    const ang = (b / bladeCount) * Math.PI * 2.0 + (rng() - 0.5) * 0.55;
-    const rad = Math.pow(rng(), 0.58) * 0.46;
+  const totalBlades = isMobile ? 7 : 11;
+  const segs = isMobile ? 5 : 4; // Mobile: 5 smooth Bezier segs (9 tris/blade x 7 = 63 tris/clump); Desktop: 4 segs (7 tris/blade x 11 = 77 tris/clump)
+
+  // Smooth +/-26 deg curved cross-blade bent normals for soft dual-tone sunlight at half V-fold tri cost
+  const rollRad = (26.0 * Math.PI) / 180.0;
+  const cosRoll = Math.cos(rollRad);
+  const sinRoll = Math.sin(rollRad);
+
+  for (let b = 0; b < totalBlades; b++) {
+    const ang = (b / totalBlades) * Math.PI * 2.0 + (rng() - 0.5) * 0.62;
+    const isOuter = b >= Math.floor(totalBlades * 0.42);
+    const radMax = isMobile ? (isOuter ? (0.36 + rng() * 0.06) : 0.26) : (isOuter ? (0.34 + rng() * 0.04) : 0.24); // Wide interlocking clump spread rooted at y=-0.10m
+    const rad = Math.pow(rng(), 0.52) * radMax;
     const bx = Math.cos(ang) * rad;
     const bz = Math.sin(ang) * rad;
 
+    // Varied natural yaw & restrained organic twist (+/-0.15 rad max prevents mid-blade edge-on collapse!)
     const yaw = ang + (rng() - 0.5) * 1.25;
     const dx = Math.cos(yaw), dz = Math.sin(yaw);
     const rx = -dz, rz = dx;
 
-    const len = 0.44 + rng() * 0.42;
-    // Slender natural foreground blade width with smooth pow(1 - t, 1.35) taper toward tip
-    const w0  = 0.0125 + rng() * 0.0055;
-    const ctrlReach = len * (0.18 + rng() * 0.14);
-    const ctrlH     = len * (0.74 + rng() * 0.16);
-    const tipReach  = len * (0.54 + rng() * 0.36);
-    const tipH      = len * (0.58 + rng() * 0.24);
-    const twistAmt  = (rng() - 0.5) * 0.52;
+    // Longer silky arching grass blades (0.48..0.82 m main tiers, 0.38..0.52 m basal weave) for near-100% top-down coverage!
+    const tier = b / totalBlades;
+    const len = tier < 0.22
+      ? (0.38 + rng() * 0.14)
+      : (tier < 0.66 ? (0.48 + rng() * 0.18) : (0.64 + rng() * 0.18));
+
+    // Fine silky hair-like blade half-width (~15% slimmer on mobile: 0.0072-0.0096)
+    const w0 = isMobile
+      ? (0.0072 + rng() * 0.0024)
+      : (0.0090 + rng() * 0.0030);
+
+    // Smooth moderate Bezier droop (mobile: gentler 0.42..0.64*len over 5 smooth segs; desktop: 0.46..0.70*len) -> silky hair-like arcs with ZERO elbows!
+    const isLaidOver = tier < (isMobile ? 0.38 : 0.28);
+    const tipReach = isMobile
+      ? (isLaidOver ? (len * (0.52 + rng() * 0.12)) : (len * (0.42 + rng() * 0.16)))
+      : (isLaidOver ? (len * (0.56 + rng() * 0.14)) : (len * (0.46 + rng() * 0.18)));
+    const ctrlReach = tipReach * (0.44 + rng() * 0.08);
+    const ctrlH = isLaidOver ? (len * (0.48 + rng() * 0.10)) : (len * (0.58 + rng() * 0.12));
+    const tipH  = isLaidOver ? (len * (0.26 + rng() * 0.12)) : (len * (0.38 + rng() * 0.18));
+
+    // Deterministic ~18% straw ratio (2/11 desktop = 18.2%, 1/7 mobile = 14.3% + 2nd lower thatch blade on 25% of clumps via shader) to avoid small-sample RNG spikes!
+    const isStraw = isMobile ? (b === 3) : (b === 2 || b === 8);
+    const twistAmt = (rng() - 0.5) * 0.30;
+    const shadeVar = 0.95 + rng() * 0.11;
 
     const base = positions.length / 3;
+
     for (let s = 0; s <= segs; s++) {
       const t = s / segs;
       const omt = 1.0 - t;
-      // Smooth continuous quadratic Bezier curve across all 5 segments (zero kinks!)
+
+      // Smooth quadratic Bezier arch rooted deeply at y = -0.10m so blades never float on sloped banks
       const reach = 2.0 * omt * t * ctrlReach + t * t * tipReach;
-      const y = -0.08 + 2.0 * omt * t * ctrlH + t * t * tipH;
+      const y = -0.10 + 2.0 * omt * t * (ctrlH + 0.06) + t * t * (tipH + 0.06);
+
+      // Analytical Bezier tangent for true curved blade-face normal
+      const dReach = 2.0 * omt * ctrlReach + 2.0 * t * (tipReach - ctrlReach);
+      const dY     = 2.0 * omt * ctrlH     + 2.0 * t * (tipH - ctrlH);
+      const tx = dx * dReach, ty = dY, tz = dz * dReach;
 
       const tw = twistAmt * t;
       const ct = Math.cos(tw), st = Math.sin(tw);
       const sideX = rx * ct + dx * st;
       const sideZ = rz * ct + dz * st;
 
+      // Blade-face normal = normalize(side x tangent), pointing upward/outward
+      let fnx = -sideZ * ty;
+      let fny = sideZ * tx - sideX * tz;
+      let fnz = sideX * ty;
+      const fnLen = Math.hypot(fnx, fny, fnz) || 1.0;
+      fnx /= fnLen; fny /= fnLen; fnz /= fnLen;
+      if (fny < 0.0) { fnx = -fnx; fny = -fny; fnz = -fnz; }
+
+      // Curved cross-blade bent normals (+/-26 deg outward roll on left vs right edges)
+      let nlx = fnx * cosRoll - sideX * sinRoll;
+      let nly = fny * cosRoll;
+      let nlz = fnz * cosRoll - sideZ * sinRoll;
+      const nll = Math.hypot(nlx, nly, nlz) || 1.0;
+      nlx /= nll; nly /= nll; nlz /= nll;
+
+      let nrx = fnx * cosRoll + sideX * sinRoll;
+      let nry = fny * cosRoll;
+      let nrz = fnz * cosRoll + sideZ * sinRoll;
+      const nrl = Math.hypot(nrx, nry, nrz) || 1.0;
+      nrx /= nrl; nry /= nrl; nrz /= nrl;
+
       const cx = bx + dx * reach;
       const cz = bz + dz * reach;
-      const hw = w0 * Math.max(0.09, Math.pow(1.0 - t, 1.35));
+      // Graceful taper via pow(1.0 - t, 0.92) to pointed tip (paired with screen-space min half-width to eliminate 1px tip stippling)
+      const hw = w0 * Math.pow(Math.max(0.0, 1.0 - t), 0.92);
 
-      let nx = dx * 0.18;
-      let ny = 0.96;
-      let nz = dz * 0.18;
-      const nl = Math.hypot(nx, ny, nz);
-      nx /= nl; ny /= nl; nz /= nl;
-
-      if (t < 0.35) tmpC.copy(colRoot).lerp(colLow, t / 0.35);
-      else if (t < 0.72) tmpC.copy(colLow).lerp(colMid, (t - 0.35) / 0.37);
-      else tmpC.copy(colMid).lerp(colTip, (t - 0.72) / 0.28);
+      // 4-stop Lake District chlorophyll root-to-tip gradient (or warm golden straw)
+      if (isStraw) {
+        if (t < 0.5) tmpC.copy(colStrawRoot).lerp(colStrawMid, t * 2.0);
+        else tmpC.copy(colStrawMid).lerp(colStrawTip, (t - 0.5) * 2.0);
+      } else {
+        if (t < 0.333) tmpC.copy(colRoot).lerp(colLower, t * 3.0);
+        else if (t < 0.667) tmpC.copy(colLower).lerp(colMid, (t - 0.333) * 3.0);
+        else tmpC.copy(colMid).lerp(colTip, (t - 0.667) * 3.0);
+      }
+      tmpC.multiplyScalar(shadeVar);
 
       if (s < segs) {
         positions.push(
           cx - sideX * hw, y, cz - sideZ * hw,
           cx + sideX * hw, y, cz + sideZ * hw
         );
-        normals.push(nx, ny, nz, nx, ny, nz);
+        normals.push(nlx, nly, nlz, nrx, nry, nrz);
+        uvs.push(0.0, t, 1.0, t);
         colors.push(tmpC.r, tmpC.g, tmpC.b, tmpC.r, tmpC.g, tmpC.b);
+        bladeSides.push(-1.0, 1.0);
+        bladeAxes.push(rx, rz, rx, rz);
       } else {
+        // Sharp pointed 1-vertex tip
         positions.push(cx, y, cz);
-        normals.push(nx, ny, nz);
+        normals.push(fnx, fny, fnz);
+        uvs.push(0.5, 1.0);
         colors.push(tmpC.r, tmpC.g, tmpC.b);
+        bladeSides.push(0.0);
+        bladeAxes.push(rx, rz);
       }
     }
 
@@ -589,69 +923,76 @@ function buildLongCurvy3DGrassGeo() {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('aBladeSide', new THREE.Float32BufferAttribute(bladeSides, 1));
+  geo.setAttribute('aBladeAxis', new THREE.Float32BufferAttribute(bladeAxes, 2));
   geo.setIndex(indices);
   return geo;
 }
 
 // =========================================================================
-// 6. TIER-2 DENSE MULTI-BLADE TUFT CLUSTER GEOMETRY (3 CURVED CROSSED CARDS = 12 TRIS)
+// 6. TIER-2 HIGH-COVERAGE 2-CARD INTERLOCKING MEADOW CLUSTER (8 TRIS/CLUSTER)
 // =========================================================================
 function buildDenseTuftClusterGeo(widthScale = 1.0) {
   const positions = [], normals = [], uvs = [], indices = [];
   const rng = createRng(33409);
 
-  // 3 outward-curving splayed cards at 120 deg (3 cards x 4 tris = 12 tris/cluster) -> organic radial rosette from above
-  const cardCount = 3;
-  const cardWidth = 1.48 * widthScale;
-  for (let c = 0; c < cardCount; c++) {
-    const ang = (c / cardCount) * Math.PI * 2.0 + (rng() - 0.5) * 0.26;
+  // 2 wide, gently curved/angled interlocking lush meadow cards (~86-94 deg crossed, 8 tris total)
+  // Wide 1.48-1.84m footprint x 0.48-0.72m height blends seamlessly into an unbroken grassland meadow!
+  const cardWidths = [1.54 * widthScale, 1.68 * widthScale];
+  const hBases = [0.50, 0.58];
+  for (let c = 0; c < 2; c++) {
+    const ang = c * (Math.PI * 0.5) + (rng() - 0.5) * 0.24;
     const tx = Math.cos(ang), tz = Math.sin(ang);     // along card width
-    const nx = -tz, nz = tx;                          // outward normal of card
-    const h = 0.50 + rng() * 0.16;                    // 0.50-0.66m height
-    const curveOut = 0.22 + rng() * 0.10;
-    const ox = nx * (0.07 + rng() * 0.04);
-    const oz = nz * (0.07 + rng() * 0.04);
-
-    const hw0 = cardWidth * 0.50;
-    const hw1 = cardWidth * 0.53;
-    const hw2 = cardWidth * 0.57;
-
+    const nx = -tz, nz = tx;                          // outward normal / gentle arch direction
+    const leanSign = c === 0 ? 1.0 : -1.0;
     const base = positions.length / 3;
-    // Row 0: rooted slightly below ground (v = 0)
-    const y0 = -0.06;
+
+    const h = hBases[c] + rng() * 0.14;               // 0.50..0.72 m
+    const curveOut = (0.28 + rng() * 0.12) * leanSign;
+    const radOff = (rng() - 0.5) * 0.10;
+    const tanOff = (rng() - 0.5) * 0.12;
+    const ox = nx * radOff + tx * tanOff;
+    const oz = nz * radOff + tz * tanOff;
+
+    const cardWidth = cardWidths[c];
+    const hw0 = cardWidth * 0.48;
+    const hw1 = cardWidth * 0.54;
+    const hw2 = cardWidth * 0.60;
+
+    const cnLen = Math.hypot(nx * 0.58, 0.81, nz * 0.58);
+    const cnx = (nx * 0.58) / cnLen, cny = 0.81 / cnLen, cnz = (nz * 0.58) / cnLen;
+
+    // Row 0: rooted below ground (v = 0) so tufts never float on slopes
     positions.push(
-      ox - tx * hw0, y0, oz - tz * hw0,
-      ox + tx * hw0, y0, oz + tz * hw0
+      ox - tx * hw0, -0.08, oz - tz * hw0,
+      ox + tx * hw0, -0.08, oz + tz * hw0
     );
-    const cnLen = Math.hypot(nx * 0.96, 0.28, nz * 0.96);
-    const cnx = (nx * 0.96) / cnLen, cny = 0.28 / cnLen, cnz = (nz * 0.96) / cnLen;
     normals.push(cnx, cny, cnz, cnx, cny, cnz);
     uvs.push(0, 0, 1, 0);
 
-    // Row 1: mid-height outward flare (v = 0.52)
-    const y1 = h * 0.52;
-    const o1x = ox + nx * curveOut * 0.34;
-    const o1z = oz + nz * curveOut * 0.34;
+    // Row 1: mid-height gentle outward arch (v = 0.52)
+    const o1x = ox + nx * curveOut * 0.42;
+    const o1z = oz + nz * curveOut * 0.42;
     positions.push(
-      o1x - tx * hw1, y1, o1z - tz * hw1,
-      o1x + tx * hw1, y1, o1z + tz * hw1
+      o1x - tx * hw1, h * 0.54, o1z - tz * hw1,
+      o1x + tx * hw1, h * 0.54, o1z + tz * hw1
     );
     normals.push(cnx, cny, cnz, cnx, cny, cnz);
     uvs.push(0, 0.52, 1, 0.52);
 
-    // Row 2: top arching edge (v = 1.0)
-    const y2 = h;
+    // Row 2: lush arching crown (v = 1.0)
     const o2x = ox + nx * curveOut;
     const o2z = oz + nz * curveOut;
     positions.push(
-      o2x - tx * hw2, y2, o2z - tz * hw2,
-      o2x + tx * hw2, y2, o2z + tz * hw2
+      o2x - tx * hw2, h, o2z - tz * hw2,
+      o2x + tx * hw2, h, o2z + tz * hw2
     );
     normals.push(cnx, cny, cnz, cnx, cny, cnz);
     uvs.push(0, 1, 1, 1);
 
-    // 2 quads = 4 triangles per card
+    // 2 quads = 4 triangles per card -> 8 tris/cluster
     indices.push(
       base, base + 1, base + 2,
       base + 1, base + 3, base + 2,
@@ -856,72 +1197,90 @@ export function createMeadowFoliage(sunDir, windUniforms) {
       + noise2D(x * 4.21 - 2.4, z * 4.21 + 5.2) * 0.15;
   }
 
-  // --- A. TIER-1 HERO FOREGROUND 3D MODELED CURVY GRASS (1,450 x 49 = 71,050 tris) ---
-  const grassGeo = buildLongCurvy3DGrassGeo();
+  // --- A. TIER-1 WORLD-LOCKED FORWARD-BIASED GPU CAMERA-FOLLOWING 3D CURVY GRASS POOL ---
+  // Desktop: 2,150 clumps x 77 tris (11 x 4-seg blades) = 165,550 tris packed into 15.0x15.0m
+  // Mobile:  1,050 clumps x 63 tris ( 7 x 5-seg blades) =  66,150 tris packed into 10.6x10.6m (silky 5-seg arcs, <= 135k total mobile tris!)
+  const terrainDataTex = getTerrainDataTexture();
+  const PATCH_SIZE = isMobileDev ? 10.2 : 15.0;
+  const TARGET_T1 = isMobileDev ? 960 : 2150;
+
+  const bladeTex = createBotanicalBladeTexture();
+  const grassGeo = buildLongCurvy3DGrassGeo(isMobileDev);
   const grassMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.72,
+    map: bladeTex,
+    roughness: 0.68,
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  attachMeadowFoliageShader(grassMat, sunDir, '#c0c86e', 0.54, windUniforms, 'grass-hero', {
-    hScale: 0.38,
+  attachMeadowFoliageShader(grassMat, sunDir, '#b8dc52', 0.58, windUniforms, 'grass-hero-4seg-smartlod', {
+    hScale: 0.46,
     hazeStart: 68.0,
     hazeEnd: 180.0,
     hazeMax: 0.52,
     meadowMacroField: true,
-    camFaceNormal: true,
+    normalMode: 'vfold3d',
+    softScanMap: false,
+    cameraSmartLod3D: true,
+    patchSize: PATCH_SIZE,
+    terrainDataTex,
+    bladeViewFatten: true,
+    lodFadeOut: isMobileDev ? [6.5, 9.8] : [8.8, 12.8],
     isMobile: isMobileDev,
   });
 
-  const grassSpots = [];
-  for (let i = 0; i < 1850; i++) {
-    let x, z;
-    if (i < 1050) {
-      const ang = rng() * Math.PI * 2.0;
-      const rad = Math.pow(rng(), 0.62) * 14.5;
-      x = -5.5 + Math.cos(ang) * rad * 1.25;
-      z = 9.8 + Math.sin(ang) * rad * 0.78;
-    } else {
-      const ang = rng() * Math.PI * 2.0;
-      const rRing = 0.20 + Math.pow(rng(), 0.70) * 10.5;
-      x = Math.cos(ang) * (13.3 + rRing);
-      z = -3.0 + Math.sin(ang) * (8.5 + rRing);
+  const colEmeraldHollow = new THREE.Color('#426a26');
+  const colMidSward = new THREE.Color('#628832');
+  const colGoldenFescue = new THREE.Color('#8c9e40');
+
+  // Seam-free stratified jittered scatter across [-PATCH_SIZE/2, +PATCH_SIZE/2]; vertex shader wraps world-locked around forward-biased patchCenterXZ!
+  const gridX = Math.round(Math.sqrt(TARGET_T1));
+  const gridZ = Math.ceil(TARGET_T1 / gridX);
+  const cellX = PATCH_SIZE / gridX;
+  const cellZ = PATCH_SIZE / gridZ;
+  const allCells = [];
+  for (let gy = 0; gy < gridZ; gy++) {
+    for (let gx = 0; gx < gridX; gx++) {
+      allCells.push([gx, gy]);
     }
-    const sd = getPondSignedDistance(x, z);
-    if (sd < 0.16) continue;
-    if (Math.hypot(x + 5.8, z - 14.8) < 2.5) continue;
-    if (getStreamSignedDistance(x, z) < 0.58) continue;
-    const y = getTerrainHeight(x, z);
-    if (y - WATER_LEVEL < 0.09 + rng() * 0.04 || y > 5.6) continue;
-    const camDist = Math.hypot(x + 8.4, z - 13.2);
-    const nearLush = 0.85 + 0.35 * (1.0 - smoothstep(2.0, 16.0, camDist));
-    grassSpots.push({ x, y: y - 0.06, z, s: (0.82 + rng() * 0.42) * nearLush });
-    if (grassSpots.length >= (isMobileDev ? 180 : 1250)) break;
+  }
+  for (let i = allCells.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = allCells[i];
+    allCells[i] = allCells[j];
+    allCells[j] = tmp;
+  }
+  const grassSpots = [];
+  for (let i = 0; i < TARGET_T1; i++) {
+    const [gx, gy] = allCells[i];
+    const lx = -PATCH_SIZE * 0.5 + (gx + 0.08 + rng() * 0.84) * cellX;
+    const lz = -PATCH_SIZE * 0.5 + (gy + 0.08 + rng() * 0.84) * cellZ;
+    const s = isMobileDev ? (1.04 + rng() * 0.30) : (1.06 + rng() * 0.34);
+    grassSpots.push({ x: lx, z: lz, s });
   }
 
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassSpots.length);
   grassInst.castShadow = false;
   grassInst.receiveShadow = true;
+  grassInst.frustumCulled = false; // Essential: camera-following GPU wrap moves clumps around live cameraPosition.xz!
   grassSpots.forEach((g, i) => {
-    dummy.position.set(g.x, g.y, g.z);
-    dummy.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.14);
-    dummy.scale.set(g.s * (0.94 + rng() * 0.28), g.s * (0.90 + rng() * 0.30), g.s * (0.94 + rng() * 0.28));
+    dummy.position.set(g.x, 0.0, g.z);
+    dummy.rotation.set((rng() - 0.5) * 0.08, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.08);
+    dummy.scale.set(g.s * (1.06 + rng() * 0.24), g.s * (0.94 + rng() * 0.24), g.s * (1.06 + rng() * 0.24));
     dummy.updateMatrix();
     grassInst.setMatrixAt(i, dummy.matrix);
-    const wx = noise2D(g.x * 0.05 + 2.1, g.z * 0.05 + 7.4) - 0.5;
-    const wz = noise2D(g.x * 0.05 + 6.3, g.z * 0.05 + 1.9) - 0.5;
-    const macroN = fbm2D(g.x * 0.068 + wx * 1.6, g.z * 0.068 + wz * 1.6);
-    const microN = noise2D(g.x * 0.24 - 1.3, g.z * 0.24 + 3.7);
-    const clumpField = macroN * 0.76 + microN * 0.24;
-    const fescueDrift = smoothstep(0.48, 0.78, clumpField);
-    const cloverHollow = 1.0 - smoothstep(0.22, 0.50, clumpField);
-    const sagePatch = smoothstep(0.38, 0.74, noise2D(g.x * 0.085 - 3.2, g.z * 0.085 + 4.8));
-    const v = 0.86 + rng() * 0.18;
-    const rT = 0.88 - cloverHollow * 0.14 + fescueDrift * 0.18 - sagePatch * 0.05;
-    const gT = 0.95 - cloverHollow * 0.02 + fescueDrift * 0.08 + sagePatch * 0.02;
-    const bT = 0.86 + cloverHollow * 0.07 - fescueDrift * 0.09 + sagePatch * 0.09;
-    tint.setRGB(v * rT, v * gT, v * bT);
+    const v = 0.94 + rng() * 0.14;
+    const fescueMix = rng() < 0.24 ? (0.28 + rng() * 0.24) : 0.0;
+    const hollowMix = rng() < 0.26 ? (0.22 + rng() * 0.20) : 0.0;
+    tint.copy(colMidSward)
+      .lerp(colEmeraldHollow, hollowMix)
+      .lerp(colGoldenFescue, fescueMix);
+    // Natural Lake District fescue calibration clamped cleanly above dark floor
+    tint.setRGB(
+      Math.max(0.16, tint.r * 1.58 * v),
+      Math.max(0.24, tint.g * 1.64 * v),
+      Math.max(0.08, tint.b * 1.42 * v)
+    );
     grassInst.setColorAt(i, tint);
   });
   grassInst.instanceMatrix.needsUpdate = true;
@@ -930,17 +1289,19 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   grassInst.updateMatrix();
   group.add(grassInst);
 
-  // --- B. TIER-2 ULTRA-DENSE 8-TRI BOTANICAL GRASS TUFT CARDS (13,000 x 8 = 104,000 tris desktop / 9,200 x 8 = 73,600 tris mobile, 1 draw call!) ---
+  // --- B. TIER-2 WALL-TO-WALL STRATIFIED 2-CARD MEADOW CARPET (6,200 desktop / 2,900 mobile, 8 tris/cluster) ---
+  // Jittered stratified grid across ALL land above pond waterline (pondSd > 0.12m, y > 0.04m) — ZERO bare holes!
+  // Vertex shader crossfades Tier-2 IN generously over Tier-1 (desktop 5.0..9.2m, mobile 3.4..6.8m)!
   const tuftTex = createDenseGrassTuftTexture(isMobileDev);
-  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.32 : 1.0);
+  const tuftGeo = buildDenseTuftClusterGeo(isMobileDev ? 1.16 : 1.08);
   const tuftMat = new THREE.MeshStandardMaterial({
     map: tuftTex,
-    alphaTest: 0.36,
+    alphaTest: 0.28,
     roughness: 0.86,
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  attachMeadowFoliageShader(tuftMat, sunDir, '#ccd074', 0.68, windUniforms, 'grass-tufts', {
+  attachMeadowFoliageShader(tuftMat, sunDir, '#c2c86c', 0.52, windUniforms, 'grass-tufts-lod', {
     hScale: 0.58,
     hazeStart: 68.0,
     hazeEnd: 180.0,
@@ -949,7 +1310,8 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     taperFarHill: true,
     topDownSplay: true,
     grazingFix: true,
-    camFaceNormal: true,
+    normalMode: 'tuft2d',
+    lodFadeIn: isMobileDev ? [3.4, 6.8] : [5.0, 9.2],
     mobileDistComp: isMobileDev,
     isMobile: isMobileDev,
   });
@@ -960,77 +1322,98 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     return Math.hypot(dx, dz);
   }
   function isGreenMeadowSpot(x, z, y) {
-    if (y - WATER_LEVEL < 0.09 + rng() * 0.05) return false;
-    // Rolling green hills up to y <= 8.2m for z > -46, stepping cleanly down to y <= 5.8m at mountain footline (z = -66)
-    const mountainFootY = z > -46.0 ? 8.2 : (8.2 - smoothstep(-46.0, -64.0, z) * 2.4);
-    if (y > mountainFootY) return false;
+    if (y - WATER_LEVEL < 0.04) return false;
+    if (y > 18.0) return false;
     const slope = getTerrainSlope(x, z);
-    // Exclude steep rocky mountain slopes cleanly so ZERO grass climbs onto the rocky Lake District peaks
-    if ((z < -46.0 && slope > 0.26) || slope > 0.30) return false;
+    if (slope > 0.65) return false;
     return true;
   }
 
-  const TARGET_TUFTS = isMobileDev ? 2800 : 8500;
+  const TARGET_TUFTS = isMobileDev ? 2700 : 5550;
   const hillGrassSpots = [];
 
-  // Pass 1: Isotropic 2D R2 quasirandom (plastic-constant) low-discrepancy scatter carpeting
-  // foreground, lakeside banks, left/right rolling hills, and ALL green hills behind the oaks up to z = -66 with ZERO row striping!
-  const R2_A1 = 0.7548776662466927;
-  const R2_A2 = 0.5698402909980532;
-  const totalSamples = isMobileDev ? 11500 : 22500;
-  for (let n = 1; n <= totalSamples && hillGrassSpots.length < TARGET_TUFTS; n++) {
-    const uNorm = (0.5 + R2_A1 * n) % 1.0;
-    const vNorm = (0.5 + R2_A2 * n) % 1.0;
-    const zBase = 17.5 - Math.pow(vNorm, isMobileDev ? 1.26 : 1.02) * 83.5;
-    const xHalf = (isMobileDev ? 22.0 : 28.0) + Math.max(0.0, -zBase) * (isMobileDev ? 0.68 : 0.85);
-    const x = -xHalf + uNorm * xHalf * 2.0 + (rng() - 0.5) * 0.65;
-    const z = zBase + (rng() - 0.5) * 0.65;
-    if (z < -66.0 || z > 18.0) continue;
-    if (getPondSignedDistance(x, z) < 0.16) continue;
-    if (getStreamSignedDistance(x, z) < 0.48) continue;
-    const y = getTerrainHeight(x, z);
-    if (!isGreenMeadowSpot(x, z, y)) continue;
-    const distFactor = smoothstep(4.0, 44.0, Math.max(0.0, -z + 6.0));
-    // Smooth stochastic thinning pushed back to z = -56..-68 paired with shader jittered height-to-zero taper
-    const stochKeep = 1.0 - smoothstep(56.0, 68.0, -z) * 0.65;
-    if (rng() > stochKeep) continue;
-    const crestFade = 1.0 - smoothstep(52.0, 66.0, -z);
-    const baseScale = (0.96 + rng() * 0.34) * (1.0 + distFactor * 0.32);
-    hillGrassSpots.push({ x, y: y - 0.05, z, s: baseScale, crestFade });
+  // Pass 1: Full-Land Jittered Stratified Grid (every grid cell on land gets a lush interlocking tuft — zero Poisson voids!)
+  const domXMin = isMobileDev ? -46.0 : -58.0;
+  const domXMax = isMobileDev ?  46.0 :  58.0;
+  const domZMin = isMobileDev ? -66.0 : -68.0;
+  const domZMax = 22.0;
+  // Size grid so valid land cells (~95% of total cells after excluding pond) fill ~94-96% of TARGET_TUFTS cleanly
+  const gridCols = isMobileDev ? 54 : 81;
+  const gridRows = isMobileDev ? 50 : 69;
+  const spanX = domXMax - domXMin;
+  const spanZ = domZMax - domZMin;
+
+  for (let gz = 0; gz < gridRows; gz++) {
+    for (let gx = 0; gx < gridCols; gx++) {
+      const uRaw = (gx + 0.14 + rng() * 0.72) / gridCols;
+      const vRaw = (gz + 0.14 + rng() * 0.72) / gridRows;
+      // Gentle center-focus stratification so near/mid banks and visible slopes are extra lush while covering all flanks
+      const sx = uRaw * 2.0 - 1.0;
+      const wx = isMobileDev ? (0.80 * sx + 0.20 * sx * sx * sx) : (0.88 * sx + 0.12 * sx * sx * sx);
+      const x = (domXMin + domXMax) * 0.5 + wx * (spanX * 0.5);
+      const z = domZMax - vRaw * spanZ;
+
+      const sd = getPondSignedDistance(x, z);
+      if (sd <= 0.12) continue;
+      const y = getTerrainHeight(x, z);
+      if (!isGreenMeadowSpot(x, z, y)) continue;
+
+      const distFactor = smoothstep(4.0, 48.0, Math.max(0.0, -z + 6.0));
+      const flankBoost = smoothstep(22.0, 46.0, Math.abs(x)) * 0.24;
+      const crestFade = 1.0 - smoothstep(60.0, 72.0, -z);
+      const shoreTaper = smoothstep(0.12, 0.58, sd);
+      const baseScale = (isMobileDev ? 1.12 : 1.02)
+        * (0.96 + rng() * 0.26)
+        * (1.0 + distFactor * 0.34 + flankBoost)
+        * (0.62 + 0.38 * shoreTaper);
+      hillGrassSpots.push({ x, y: y - 0.05, z, s: baseScale, crestFade, shY: 0.52 + 0.48 * shoreTaper });
+    }
   }
 
-  // Pass 2: Extra overlapping density across rolling hills behind oaks & lakeside banks (to z = -66)
+  // Pass 2: Top up remaining ~4-6% budget with extra interlocking tufts right along near/mid lake banks & far slopes
   let safety = 0;
-  const maxSafety = isMobileDev ? 24000 : 55000;
+  const maxSafety = isMobileDev ? 12000 : 24000;
   while (hillGrassSpots.length < TARGET_TUFTS && safety < maxSafety) {
     safety++;
-    const z = 16.0 - Math.pow(rng(), isMobileDev ? 1.22 : 0.94) * 82.0;
-    const xSpan = (isMobileDev ? 22.0 : 28.0) + Math.max(0.0, -z) * (isMobileDev ? 0.66 : 0.82);
-    const x = (rng() - 0.5) * 2.0 * xSpan;
-    if (z < -66.0 || z > 17.5) continue;
-    if (getPondSignedDistance(x, z) < 0.18) continue;
-    if (getStreamSignedDistance(x, z) < 0.48) continue;
+    let x, z;
+    if (rng() < 0.55) {
+      // Mid-ground slopes across the lake (z: -6..-52)
+      z = -6.0 - rng() * 46.0;
+      x = -36.0 + rng() * 72.0;
+    } else {
+      // Near & side banks around lake perimeter (z: +20..-14)
+      z = 20.0 - rng() * 34.0;
+      x = -26.0 + rng() * 52.0;
+    }
+    const sd = getPondSignedDistance(x, z);
+    if (sd <= 0.12) continue;
     const y = getTerrainHeight(x, z);
     if (!isGreenMeadowSpot(x, z, y)) continue;
-    const distFactor = smoothstep(4.0, 44.0, Math.max(0.0, -z + 6.0));
-    const stochKeep = 1.0 - smoothstep(56.0, 68.0, -z) * 0.65;
-    if (rng() > stochKeep) continue;
-    const crestFade = 1.0 - smoothstep(52.0, 66.0, -z);
-    hillGrassSpots.push({ x, y: y - 0.05, z, s: (0.96 + rng() * 0.34) * (1.0 + distFactor * 0.30), crestFade });
-  }
-  if (hillGrassSpots.length > TARGET_TUFTS) {
-    hillGrassSpots.length = TARGET_TUFTS;
+    const distFactor = smoothstep(4.0, 48.0, Math.max(0.0, -z + 6.0));
+    const crestFade = 1.0 - smoothstep(60.0, 72.0, -z);
+    const shoreTaper = smoothstep(0.12, 0.58, sd);
+    const baseScale = (isMobileDev ? 1.12 : 1.02)
+      * (0.96 + rng() * 0.26)
+      * (1.0 + distFactor * 0.34)
+      * (0.62 + 0.38 * shoreTaper);
+    hillGrassSpots.push({ x, y: y - 0.05, z, s: baseScale, crestFade, shY: 0.52 + 0.48 * shoreTaper });
   }
 
-  const colEmeraldHollow = new THREE.Color('#5b7339');
-  const colMidSward = new THREE.Color('#768d44');
-  const colGoldenFescue = new THREE.Color('#b0a85c');
+  // If stratified grid slightly exceeded TARGET_TUFTS, uniformly thin without creating an edge strip
+  if (hillGrassSpots.length > TARGET_TUFTS) {
+    for (let i = hillGrassSpots.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = hillGrassSpots[i];
+      hillGrassSpots[i] = hillGrassSpots[j];
+      hillGrassSpots[j] = tmp;
+    }
+    hillGrassSpots.length = TARGET_TUFTS;
+  }
 
   const hillGrassInst = new THREE.InstancedMesh(tuftGeo, tuftMat, hillGrassSpots.length);
   hillGrassInst.castShadow = false;
   hillGrassInst.receiveShadow = true;
   hillGrassSpots.forEach((g, i) => {
-    // World-space low-frequency FBM noise: 0.55x lush emerald hollows -> 1.45x sun-warmed golden fescue drifts
     const wx = noise2D(g.x * 0.05 + 2.1, g.z * 0.05 + 7.4) - 0.5;
     const wz = noise2D(g.x * 0.05 + 6.3, g.z * 0.05 + 1.9) - 0.5;
     const macroN = fbm2D(g.x * 0.068 + wx * 1.6, g.z * 0.068 + wz * 1.6);
@@ -1038,27 +1421,28 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     const clumpField = macroN * 0.76 + microN * 0.24;
     const fescueDrift = smoothstep(0.50, 0.78, clumpField);
     const cloverHollow = 1.0 - smoothstep(0.24, 0.52, clumpField);
-    const heightMul = 0.55 + smoothstep(0.22, 0.80, clumpField) * 0.90; // 0.55x -> 1.45x
+    const heightMul = 0.58 + smoothstep(0.22, 0.80, clumpField) * 0.84;
 
     dummy.position.set(g.x, g.y, g.z);
     dummy.rotation.set((rng() - 0.5) * 0.12, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.12);
     const cf = g.crestFade !== undefined ? g.crestFade : 1.0;
-    const farZ = smoothstep(46.0, 66.0, -g.z);
+    const farZ = smoothstep(50.0, 74.0, -g.z);
+    const shY = g.shY !== undefined ? g.shY : 1.0;
     dummy.scale.set(
       g.s * (1.02 + rng() * 0.24) * (0.94 + fescueDrift * 0.18),
-      g.s * (0.88 + rng() * 0.24) * heightMul,
+      g.s * shY * (0.88 + rng() * 0.24) * heightMul,
       g.s * (1.02 + rng() * 0.24) * (0.94 + fescueDrift * 0.18)
     );
     dummy.updateMatrix();
     hillGrassInst.setMatrixAt(i, dummy.matrix);
 
-    const v = 0.94 + rng() * 0.16;
+    const v = 0.92 + rng() * 0.16;
     tint.copy(colMidSward)
       .lerp(colEmeraldHollow, cloverHollow * 0.55 * (1.0 - farZ * 0.85))
-      .lerp(colGoldenFescue, fescueDrift * 0.65 + farZ * 0.18);
-    // 1:1 matched sunlit midground hillslope albedo (lifted smoothly beyond z = -28 so tufts never read darker than hill)
+      .lerp(colGoldenFescue, fescueDrift * 0.58 + farZ * 0.18);
+    // Matched 1:1 with Tier-1 grass & underlying sunlit Lake District pasture (rich emerald/olive, never bleached!)
     const farLift = 1.0 + farZ * 0.22 + (1.0 - cf) * 0.10;
-    tint.setRGB(tint.r * 1.74 * v * farLift, tint.g * 1.78 * v * farLift, tint.b * 1.54 * v * farLift);
+    tint.setRGB(tint.r * 1.56 * v * farLift, tint.g * 1.60 * v * farLift, tint.b * 1.40 * v * farLift);
     hillGrassInst.setColorAt(i, tint);
   });
   hillGrassInst.instanceMatrix.needsUpdate = true;
@@ -1072,16 +1456,17 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   const rockMat = new THREE.MeshStandardMaterial({
     map: REAL_SCANS.pondBedDiff,
     normalMap: REAL_SCANS.pondBedNor,
-    normalScale: new THREE.Vector2(0.95, 0.95),
-    roughness: 0.80,
+    normalScale: new THREE.Vector2(isMobileDev ? 0.28 : 0.90, isMobileDev ? 0.28 : 0.90),
+    roughness: 0.82,
     metalness: 0.0,
   });
-  rockMat.customProgramCacheKey = () => 'meadow-shore-slate-v4';
+  rockMat.customProgramCacheKey = () => `meadow-shore-slate-v6-water2-${isMobileDev ? 'm' : 'd'}`;
   rockMat.onBeforeCompile = (shader) => {
     shader.uniforms.uCloudTime = CLOUD_SHADOW_UNIFORMS.uTime;
     shader.uniforms.uCloudSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uCloudCover = CLOUD_SHADOW_UNIFORMS.uCloudCover;
     shader.uniforms.uWaterY = { value: WATER_LEVEL };
+    shader.uniforms.uInReflPass = MOBILE_GRADE_UNIFORMS.uInReflPass;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vRockWorldPos;\nvarying vec3 vRockWorldNorm;')
       .replace('#include <worldpos_vertex>', /* glsl */ `
@@ -1093,7 +1478,9 @@ export function createMeadowFoliage(sunDir, windUniforms) {
       .replace('#include <common>', /* glsl */ `
         #include <common>
         uniform float uWaterY;
+        uniform float uInReflPass;
         varying vec3 vRockWorldPos;
+        ${isMobileDev ? MOBILE_FILMIC_GRADE_GLSL : ''}
         varying vec3 vRockWorldNorm;
         ${CLOUD_SHADOW_GLSL}
         float slateFracture2D(vec2 p) {
@@ -1122,12 +1509,12 @@ export function createMeadowFoliage(sunDir, windUniforms) {
           float ridgeMask   = smoothstep(0.62, 0.90, slateH);
 
           float rockLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          vec3 slateCrevice = vec3(0.030, 0.033, 0.032); // Deep weathered slate fissure
+          vec3 slateCrevice = ${isMobileDev ? 'vec3(0.052, 0.056, 0.054)' : 'vec3(0.034, 0.037, 0.036)'}; // Weathered slate fissure (smooth & stipple-free on mobile)
           vec3 slateDark    = vec3(0.088, 0.094, 0.088); // Damp Lakeland grey-slate
           vec3 slateLight   = vec3(0.188, 0.178, 0.156); // Sun-grazed mineral ridge
-          float grain = clamp(rockLuma * 0.85 + slateH * 0.72 + (microH - 0.5) * 0.24, 0.0, 1.0);
+          float grain = clamp(rockLuma * 0.85 + slateH * 0.72 + (microH - 0.5) * ${isMobileDev ? '0.12' : '0.24'}, 0.0, 1.0);
           vec3 slateCol = mix(slateDark, slateLight, grain);
-          slateCol = mix(slateCol, slateCrevice, creviceMask * 0.68);
+          slateCol = mix(slateCol, slateCrevice, creviceMask * ${isMobileDev ? '0.42' : '0.68'});
           slateCol += vec3(0.016, 0.015, 0.013) * ridgeMask;
 
           // Natural wet darkening near waterline
@@ -1150,22 +1537,30 @@ export function createMeadowFoliage(sunDir, windUniforms) {
       `)
       .replace('#include <normal_fragment_maps>', /* glsl */ `
         #include <normal_fragment_maps>
-        {
-          // Fast single-evaluation Mikkelsen screen-space triplanar fractured slate micro-bump
-          vec3 rN = normalize(vRockWorldNorm);
-          float hSlate = triplanarSlateHeight(vRockWorldPos, rN);
-          vec3 dPosX = dFdx(-vViewPosition);
-          vec3 dPosY = dFdy(-vViewPosition);
-          float dHx = dFdx(hSlate);
-          float dHy = dFdy(hSlate);
-          vec3 r1 = cross(dPosY, normal);
-          vec3 r2 = cross(normal, dPosX);
-          float det = dot(dPosX, r1);
-          if (abs(det) > 1e-6) {
-            vec3 surfGrad = sign(det) * (dHx * r1 + dHy * r2);
-            normal = normalize(abs(det) * normal - surfGrad * 0.55);
+        ${isMobileDev ? '// Mobile: skip 2x2 screen-space dFdx/dFdy derivative bump so far-bank boulder edges & crevices render 100% smooth with zero black stippling' : `{
+          // Distance-faded & clamped Mikkelsen screen-space triplanar fractured slate micro-bump (desktop only)
+          float rockCamDist = length(cameraPosition - vRockWorldPos);
+          float bumpFade = smoothstep(20.0, 5.5, rockCamDist);
+          if (bumpFade > 0.01) {
+            vec3 rN = normalize(vRockWorldNorm);
+            float hSlate = triplanarSlateHeight(vRockWorldPos, rN);
+            vec3 dPosX = dFdx(-vViewPosition);
+            vec3 dPosY = dFdy(-vViewPosition);
+            float dHx = dFdx(hSlate);
+            float dHy = dFdy(hSlate);
+            vec3 r1 = cross(dPosY, normal);
+            vec3 r2 = cross(normal, dPosX);
+            float det = dot(dPosX, r1);
+            float absDet = abs(det);
+            if (absDet > 1e-5) {
+              vec3 surfGrad = sign(det) * (dHx * r1 + dHy * r2);
+              float gradLen = length(surfGrad);
+              float maxGrad = absDet * 0.45;
+              if (gradLen > maxGrad) surfGrad *= maxGrad / max(gradLen, 1e-6);
+              normal = normalize(absDet * normal - surfGrad * (0.48 * bumpFade));
+            }
           }
-        }
+        }`}
       `)
       .replace('#include <roughnessmap_fragment>', /* glsl */ `
         #include <roughnessmap_fragment>
@@ -1177,6 +1572,9 @@ export function createMeadowFoliage(sunDir, windUniforms) {
         #include <lights_fragment_end>
         // Neutralize cool blue hemisphere tint so shoreline boulders never turn indigo
         reflectedLight.indirectDiffuse *= vec3(1.16, 1.05, 0.82);
+      `)
+      .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
+        ${isMobileDev ? 'if (uInReflPass < 0.5) { gl_FragColor.rgb = applyMobileFilmicGrade(gl_FragColor.rgb); }' : ''}
       `);
   };
   const rockSpots = [];
@@ -1235,8 +1633,8 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   const poppyGeo = build3DPoppyClusterGeo();
   const poppyMat = new THREE.MeshStandardMaterial({
     map: blossomTex,
-    alphaTest: 0.52,
-    roughness: 0.48,
+    alphaTest: 0.48,
+    roughness: 0.78,
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
@@ -1247,6 +1645,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     hazeMax: 0.52,
     petalShading: true,
     fadeFarDist: true,
+    isMobile: isMobileDev,
   });
 
   // Domain-warped 2D FBM for organic wildflower drifts separated by lush open green grass
@@ -1266,7 +1665,8 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   ];
   const poppySpots = [];
   let poppyTries = 0;
-  while (poppySpots.length < 165 && poppyTries < 4500) {
+  const targetPoppies = isMobileDev ? 70 : 88;
+  while (poppySpots.length < targetPoppies && poppyTries < 4500) {
     poppyTries++;
     const dr = wildflowerDrifts[Math.floor(rng() * wildflowerDrifts.length)];
     const a = rng() * Math.PI * 2.0;
@@ -1321,8 +1721,8 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   const lupineGeo = build3DLupineSpikeGeo();
   const lupineMat = new THREE.MeshStandardMaterial({
     map: lupineTex,
-    alphaTest: 0.50,
-    roughness: 0.56,
+    alphaTest: 0.46,
+    roughness: 0.80,
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
@@ -1333,11 +1733,12 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     hazeMax: 0.52,
     petalShading: true,
     fadeFarDist: true,
+    isMobile: isMobileDev,
   });
 
   const lupineSpots = [];
   let lupineTries = 0;
-  while (lupineSpots.length < 42 && lupineTries < 2200) {
+  while (lupineSpots.length < 22 && lupineTries < 2200) {
     lupineTries++;
     const dr = wildflowerDrifts[Math.floor(rng() * wildflowerDrifts.length)];
     const a = rng() * Math.PI * 2.0;
