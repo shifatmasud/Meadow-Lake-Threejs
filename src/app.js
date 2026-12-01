@@ -146,7 +146,7 @@ function initMeadowLakeScene() {
   const getDpr = (w = container.clientWidth || window.innerWidth || 1280, h = container.clientHeight || window.innerHeight || 720) => {
     const raw = window.devicePixelRatio || 1;
     if (isMobileDev) {
-      return Math.min(raw, 1.05);
+      return Math.min(raw, 0.85);
     }
     return Math.min(raw, 1.2);
   };
@@ -157,7 +157,7 @@ function initMeadowLakeScene() {
   renderer.toneMappingExposure = isMobileDev ? 1.44 : 1.04;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = isMobileDev ? THREE.BasicShadowMap : THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   container.appendChild(renderer.domElement);
@@ -676,20 +676,21 @@ function initMeadowLakeScene() {
     if (isMobileDev && rawMs > 0.5) {
       govSumMs += rawMs;
       govSamples++;
-      if (govSamples >= 30) {
+      if (govSamples >= 8) {
         const avgMs = govSumMs / govSamples;
         govSumMs = 0;
         govSamples = 0;
-        const maxMobDpr = Math.min(window.devicePixelRatio || 1, 1.05);
-        if (avgMs > 20.0 && curDpr > 0.805) {
-          curDpr = Math.max(0.80, +(curDpr - 0.05).toFixed(2));
+        const maxMobDpr = Math.min(window.devicePixelRatio || 1, 0.85);
+        if (avgMs > 17.5 && curDpr > 0.685) {
+          const step = avgMs > 30.0 ? 0.09 : 0.04;
+          curDpr = Math.max(0.68, +(curDpr - step).toFixed(2));
           renderer.setPixelRatio(curDpr);
           renderer.setSize(lastResizeW, lastResizeH, false);
           govFastFrames = 0;
-        } else if (avgMs < 13.0) {
-          govFastFrames += 30;
+        } else if (avgMs < 12.0) {
+          govFastFrames += 8;
           if (govFastFrames >= 60 && curDpr < maxMobDpr - 0.005) {
-            curDpr = Math.min(maxMobDpr, +(curDpr + 0.05).toFixed(2));
+            curDpr = Math.min(maxMobDpr, +(curDpr + 0.04).toFixed(2));
             renderer.setPixelRatio(curDpr);
             renderer.setSize(lastResizeW, lastResizeH, false);
             govFastFrames = 0;
