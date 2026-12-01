@@ -298,7 +298,7 @@ export function createMeadowSkyDome(sunDir) {
         float marchLen = rawLen / (1.0 + rawLen / 28000.0);
         if (marchLen > 10.0) {
           bool isFast = uFastRefl > 0.5;
-          int STEPS = isFast ? 8 : (uIsMobile > 0.5 ? 24 : 40);
+          int STEPS = isFast ? 8 : (uIsMobile > 0.5 ? 16 : 40);
           float stepLen = marchLen / float(STEPS);
           float tMax = tStart + marchLen;
 
@@ -431,8 +431,8 @@ export function createMeadowSkyDome(sunDir) {
   `;
 
   const isMobileSky = (typeof window !== 'undefined') && (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520);
-  const bakeW = isMobileSky ? 768 : 768;
-  const bakeH = isMobileSky ? 384 : 384;
+  const bakeW = isMobileSky ? 512 : 768;
+  const bakeH = isMobileSky ? 256 : 384;
   const bakeRT = new THREE.WebGLRenderTarget(bakeW, bakeH, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
@@ -608,7 +608,7 @@ export function createMeadowTerrain(sunDir) {
 
   const hazeCool = new THREE.Color('#8ab8e0'); // Crisp luminous azure aerial perspective
   const hazeWarm = new THREE.Color('#f0dec4'); // Soft sunlit horizon warmth
-  material.customProgramCacheKey = () => `meadow-terrain-pastoral-v42-water2-${isMobileTerr ? 'm' : 'd'}`;
+  material.customProgramCacheKey = () => `meadow-terrain-pastoral-v43-mobdiet-${isMobileTerr ? 'm' : 'd'}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uWaterY = { value: WATER_LEVEL };
@@ -712,13 +712,18 @@ export function createMeadowTerrain(sunDir) {
                           + (sNoise(vTerrainWorldPos.xz * 0.40 + vec2(4.1, -2.7)) - 0.5) * 0.85;
             vec2 flowDir = vec2(cos(flowAng), sin(flowAng));
 
-            // Local non-singular flow advection (uv + flowDir * 0.04) on real scanned leafyGrassDiff (crisp dual-scale on mobile too!)
+            // Local non-singular flow advection (uv + flowDir * 0.04) on real scanned leafyGrassDiff (single-scale on mobile for fill-rate headroom)
             vec2 uvL1 = vTerrainWorldPos.xz * 1.25 + flowDir * 0.04;
             vec3 leafyTex1 = texture2D(uLeafyDiff, uvL1).rgb;
-            vec2 uvL2 = (mat2(0.80, -0.60, 0.60, 0.80) * vTerrainWorldPos.xz) * 2.45 + flowDir * 0.04 + vec2(3.1, -1.7);
-            vec3 leafyTex2 = texture2D(uLeafyDiff, uvL2).rgb;
-            float lBlend = smoothstep(0.25, 0.75, sNoise(vTerrainWorldPos.xz * 0.34 + vec2(-1.9, 2.6)));
-            vec3 leafyTex = mix(leafyTex1, leafyTex2, 0.44 + 0.22 * lBlend);
+            vec3 leafyTex;
+            if (uIsMobile > 0.5) {
+              leafyTex = leafyTex1;
+            } else {
+              vec2 uvL2 = (mat2(0.80, -0.60, 0.60, 0.80) * vTerrainWorldPos.xz) * 2.45 + flowDir * 0.04 + vec2(3.1, -1.7);
+              vec3 leafyTex2 = texture2D(uLeafyDiff, uvL2).rgb;
+              float lBlend = smoothstep(0.25, 0.75, sNoise(vTerrainWorldPos.xz * 0.34 + vec2(-1.9, 2.6)));
+              leafyTex = mix(leafyTex1, leafyTex2, 0.44 + 0.22 * lBlend);
+            }
             float leafyLuma = dot(leafyTex, vec3(0.299, 0.587, 0.114));
             float microSoil = sNoise(vTerrainWorldPos.xz * 7.5 + flowDir * 0.25);
 
@@ -766,8 +771,7 @@ export function createMeadowTerrain(sunDir) {
             // Rich high-frequency leafyGrassDiff turf micro-variation & slightly deeper olive-emerald hillside tones (dist > 10m) so mobile Tier-2 tufts merge seamlessly!
             float midHillMicroMask = smoothstep(10.0, 18.0, distCam) * (1.0 - smoothstep(68.0, 108.0, distCam));
             vec3 hillLeafyA = texture2D(uLeafyDiff, vTerrainWorldPos.xz * 0.95).rgb;
-            vec3 hillLeafyB = texture2D(uLeafyDiff, isoHillXZ * 1.85 + vec2(2.3, -1.9)).rgb;
-            vec3 hillLeafy = mix(hillLeafyA, hillLeafyB, 0.45);
+            vec3 hillLeafy = (uIsMobile > 0.5) ? hillLeafyA : mix(hillLeafyA, texture2D(uLeafyDiff, isoHillXZ * 1.85 + vec2(2.3, -1.9)).rgb, 0.45);
             float hillLeafyLuma = dot(hillLeafy, vec3(0.299, 0.587, 0.114));
             vec3 hillLeafyChroma = clamp(hillLeafy / max(hillLeafyLuma, 0.08), vec3(0.78), vec3(1.22));
             float hillLeafyMod = mix(1.0, mix(0.74, 1.24, clamp(hillLeafyLuma * 1.48, 0.0, 1.0)), midHillMicroMask * 0.85);
@@ -797,7 +801,7 @@ export function createMeadowTerrain(sunDir) {
           float bedMask  = 1.0 - smoothstep(uWaterY - 0.24, uWaterY - 0.02, hWob);
           float mossyShore = smoothstep(0.30, 0.74, sNoise(vTerrainWorldPos.xz * 2.2 + vec2(3.1, -2.2)));
 
-          vec3 bedScanHiT = (elev < uWaterY + 0.55) ? texture2D(uBedDiff, (mat2(0.80, -0.60, 0.60, 0.80) * vTerrainWorldPos.xz) * 3.10 + vec2(3.7, -2.1)).rgb : vec3(0.08);
+          vec3 bedScanHiT = (uIsMobile > 0.5) ? bedScan : ((elev < uWaterY + 0.55) ? texture2D(uBedDiff, (mat2(0.80, -0.60, 0.60, 0.80) * vTerrainWorldPos.xz) * 3.10 + vec2(3.7, -2.1)).rgb : vec3(0.08));
           float bedLumaT = dot(mix(bedScan, bedScanHiT, 0.45), vec3(0.299, 0.587, 0.114));
           vec3 sandScanT = (elev < uWaterY + 0.55) ? texture2D(uSandDiff, vTerrainWorldPos.xz * 1.15).rgb : vec3(0.25);
           float sandLumaT = dot(sandScanT, vec3(0.299, 0.587, 0.114));
@@ -880,9 +884,12 @@ export function createMeadowTerrain(sunDir) {
                         + (sNoise(vTerrainWorldPos.xz * 0.40 + vec2(4.1, -2.7)) - 0.5) * 0.85;
             vec2 fDirN = vec2(cos(fAngN), sin(fAngN));
             vec3 nLeafy1 = texture2D(uLeafyNor, vTerrainWorldPos.xz * 1.25 + fDirN * 0.04).xyz * 2.0 - 1.0;
-            vec2 uvL2N = (mat2(0.80, -0.60, 0.60, 0.80) * vTerrainWorldPos.xz) * 2.45 + fDirN * 0.04 + vec2(3.1, -1.7);
-            vec3 nLeafy2 = texture2D(uLeafyNor, uvL2N).xyz * 2.0 - 1.0;
-            vec2 nL = mix(nLeafy1.xy, nLeafy2.xy, 0.46);
+            vec2 nL = nLeafy1.xy;
+            if (uIsMobile < 0.5) {
+              vec2 uvL2N = (mat2(0.80, -0.60, 0.60, 0.80) * vTerrainWorldPos.xz) * 2.45 + fDirN * 0.04 + vec2(3.1, -1.7);
+              vec3 nLeafy2 = texture2D(uLeafyNor, uvL2N).xyz * 2.0 - 1.0;
+              nL = mix(nLeafy1.xy, nLeafy2.xy, 0.46);
+            }
             leafyPert = nL * (0.68 * nearTurfN);
           }
           // Mid-ground hillside leafyGrassNor micro-relief (dist > 10m) on both desktop & mobile for seamless tuft-to-slope transition
@@ -890,10 +897,14 @@ export function createMeadowTerrain(sunDir) {
           vec2 midLeafyPert = vec2(0.0);
           if (midHillN > 0.01) {
             vec2 mhUv1 = vTerrainWorldPos.xz * 0.95;
-            vec2 mhUv2 = (mat2(0.80, -0.60, 0.60, 0.80) * vTerrainWorldPos.xz) * 1.85 + vec2(2.3, -1.9);
             vec3 nMH1 = texture2D(uLeafyNor, mhUv1).xyz * 2.0 - 1.0;
-            vec3 nMH2 = texture2D(uLeafyNor, mhUv2).xyz * 2.0 - 1.0;
-            midLeafyPert = mix(nMH1.xy, nMH2.xy, 0.45) * (0.52 * midHillN);
+            vec2 nMH = nMH1.xy;
+            if (uIsMobile < 0.5) {
+              vec2 mhUv2 = (mat2(0.80, -0.60, 0.60, 0.80) * vTerrainWorldPos.xz) * 1.85 + vec2(2.3, -1.9);
+              vec3 nMH2 = texture2D(uLeafyNor, mhUv2).xyz * 2.0 - 1.0;
+              nMH = mix(nMH1.xy, nMH2.xy, 0.45);
+            }
+            midLeafyPert = nMH * (0.52 * midHillN);
           }
           vec2 landPert = nGrass.xy * 0.28 + leafyPert + midLeafyPert + hillNorPert;
           vec2 pert = mix(landPert, nSand.xy * 0.35, sandM);
@@ -991,9 +1002,9 @@ export function createMeadowPond(sunDir, renderer) {
   const vpW = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1280;
   const vpH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : 720;
   const isPortRt = vpW < vpH;
-  // Aspect-matched crisp planar reflection RT (512x768 mobile portrait, 512x384 mobile landscape, 640x360 desktop)
-  const reflW = isMobileRt ? 512 : 640;
-  const reflH = isMobileRt ? (isPortRt ? 768 : 384) : 360;
+  // Aspect-matched planar reflection RT (320x480 mobile portrait, 384x256 mobile landscape, 640x360 desktop)
+  const reflW = isMobileRt ? (isPortRt ? 320 : 384) : 640;
+  const reflH = isMobileRt ? (isPortRt ? 480 : 256) : 360;
 
   const reflectTarget = new THREE.WebGLRenderTarget(reflW, reflH, {
     minFilter: THREE.LinearFilter,
@@ -1159,19 +1170,29 @@ export function createMeadowPond(sunDir, renderer) {
       vec2 rotXZ = mat2(0.80, -0.60, 0.60, 0.80) * xz;
       float shallowCrisp = 1.0 - smoothstep(0.55, 0.92, depth);
 
-      vec3 bedTex1 = texture(uPondBedDiff, xz * 1.25).rgb;
-      vec3 bedTex2 = texture(uPondBedDiff, rotXZ * 3.65 + vec2(3.7, -2.1)).rgb;
-      vec3 bedNor1 = texture(uPondBedNor, xz * 1.25).xyz * 2.0 - 1.0;
-      vec3 bedNor2 = texture(uPondBedNor, rotXZ * 3.65 + vec2(3.7, -2.1)).xyz * 2.0 - 1.0;
       vec3 sandTex = texture(uShoreSandDiff, xz * 1.15).rgb;
-
       float macroBreak = noise(xz * 1.20 + vec2(2.3, -1.7));
-      vec3 gravelTex = mix(bedTex1, bedTex2, mix(0.46, 0.58, shallowCrisp) + 0.16 * macroBreak);
       float norGain = mix(1.75, 2.45, shallowCrisp);
-      vec3 bedNorMix = normalize(vec3((bedNor1.x * 0.90 + bedNor2.x * 1.05) * norGain, 1.0, (bedNor1.y * 0.90 + bedNor2.y * 1.05) * norGain));
+      vec3 gravelTex;
+      vec3 bedNorMix;
+      float microGrit;
+      if (uIsMobile > 0.5) {
+        vec3 bedTexM = texture(uPondBedDiff, xz * 1.85).rgb;
+        vec3 bedNorM = texture(uPondBedNor, xz * 1.85).xyz * 2.0 - 1.0;
+        gravelTex = bedTexM;
+        bedNorMix = normalize(vec3(bedNorM.x * 1.75 * norGain, 1.0, bedNorM.y * 1.75 * norGain));
+        microGrit = dot(bedTexM, vec3(0.299, 0.587, 0.114));
+      } else {
+        vec3 bedTex1 = texture(uPondBedDiff, xz * 1.25).rgb;
+        vec3 bedTex2 = texture(uPondBedDiff, rotXZ * 3.65 + vec2(3.7, -2.1)).rgb;
+        vec3 bedNor1 = texture(uPondBedNor, xz * 1.25).xyz * 2.0 - 1.0;
+        vec3 bedNor2 = texture(uPondBedNor, rotXZ * 3.65 + vec2(3.7, -2.1)).xyz * 2.0 - 1.0;
+        gravelTex = mix(bedTex1, bedTex2, mix(0.46, 0.58, shallowCrisp) + 0.16 * macroBreak);
+        bedNorMix = normalize(vec3((bedNor1.x * 0.90 + bedNor2.x * 1.05) * norGain, 1.0, (bedNor1.y * 0.90 + bedNor2.y * 1.05) * norGain));
+        microGrit = dot(bedTex2, vec3(0.299, 0.587, 0.114));
+      }
       float gravelLuma = dot(gravelTex, vec3(0.299, 0.587, 0.114));
       float sandLuma   = dot(sandTex, vec3(0.299, 0.587, 0.114));
-      float microGrit  = dot(bedTex2, vec3(0.299, 0.587, 0.114));
       float gritSharp  = clamp((microGrit - 0.15) * mix(2.5, 3.4, shallowCrisp) + 0.5, 0.0, 1.0);
 
       // Multi-scale organic shingle & river-cobble relief (crisp pebble separation up close, zero polka-dots)
@@ -1349,18 +1370,9 @@ export function createMeadowPond(sunDir, renderer) {
       vec2 ndc = (vClipPos.xy / vClipPos.w) * 0.5 + 0.5;
       vec2 reflShift = (vec2(ripN.x * 0.055, ripN.z * 0.115) + vec2(simN.x * 0.30, simN.y * 0.42)) * mix(0.32, 1.0, shallowDamp);
       vec2 baseUV = vec2(ndc.x, 1.0 - ndc.y) + reflShift;
-      // Smooth bilinear reflection sample (+ gentle 4-tap anti-aliasing on mobile & grazing edges for zero staircase blocks)
+      // Single hardware bilinear reflection lookup on mobile; desktop keeps grazing AA
       vec3 reflCol = texture(uReflectionMap, clamp(baseUV, vec2(0.004), vec2(0.996))).rgb;
-      if (uIsMobile > 0.5) {
-        vec2 tOff = uReflTexel * 0.55;
-        vec3 rAA = 0.25 * (
-          texture(uReflectionMap, clamp(baseUV + vec2(-tOff.x, -tOff.y), vec2(0.004), vec2(0.996))).rgb +
-          texture(uReflectionMap, clamp(baseUV + vec2( tOff.x, -tOff.y), vec2(0.004), vec2(0.996))).rgb +
-          texture(uReflectionMap, clamp(baseUV + vec2(-tOff.x,  tOff.y), vec2(0.004), vec2(0.996))).rgb +
-          texture(uReflectionMap, clamp(baseUV + vec2( tOff.x,  tOff.y), vec2(0.004), vec2(0.996))).rgb
-        );
-        reflCol = mix(reflCol, rAA, 0.72);
-      } else {
+      if (uIsMobile < 0.5) {
         float grazingAA = smoothstep(0.14, 0.03, NoV);
         if (grazingAA > 0.01) {
           vec2 tx = vec2(uReflTexel.x * 0.5, 0.0);
