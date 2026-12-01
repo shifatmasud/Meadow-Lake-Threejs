@@ -600,15 +600,19 @@ export function createMeadowTerrain(sunDir) {
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.90,
-    metalness: 0.0,
-  });
+  const material = isMobileTerr
+    ? new THREE.MeshLambertMaterial({
+        vertexColors: true,
+      })
+    : new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.90,
+        metalness: 0.0,
+      });
 
   const hazeCool = new THREE.Color('#8ab8e0'); // Crisp luminous azure aerial perspective
   const hazeWarm = new THREE.Color('#f0dec4'); // Soft sunlit horizon warmth
-  material.customProgramCacheKey = () => `meadow-terrain-pastoral-v43-mobdiet-${isMobileTerr ? 'm' : 'd'}`;
+  material.customProgramCacheKey = () => `meadow-terrain-pastoral-v44-mobturbo-${isMobileTerr ? 'm' : 'd'}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uWaterY = { value: WATER_LEVEL };
@@ -668,6 +672,7 @@ export function createMeadowTerrain(sunDir) {
           );
         }
         float fbmRock(vec2 p) {
+          if (uIsMobile > 0.5) return sNoise(p);
           return sNoise(p) * 0.52 + sNoise(p * 2.13 + vec2(3.1, -1.7)) * 0.31 + sNoise(p * 4.47 + vec2(-2.4, 5.2)) * 0.17;
         }
         // Exact shared +/-0.28m organic shoreline micro-wobble FBM (matched 1:1 with water shader)
@@ -851,7 +856,7 @@ export function createMeadowTerrain(sunDir) {
           diffuseColor.rgb = groundCol;
         }
       `)
-      .replace('#include <roughnessmap_fragment>', /* glsl */ `
+      .replace('#include <roughnessmap_fragment>', isMobileTerr ? '#include <roughnessmap_fragment>' : /* glsl */ `
         #include <roughnessmap_fragment>
         float wetRoughNoise = sNoise(vTerrainWorldPos.xz * 7.5);
         float hWobR = vTerrainWorldPos.y + shoreWobbleFbm(vTerrainWorldPos.xz) * 0.22;
@@ -861,7 +866,7 @@ export function createMeadowTerrain(sunDir) {
         roughnessFactor = mix(0.92, mix(0.42, 0.58, wetRoughNoise), wetEdge * 0.85);
         roughnessFactor = mix(roughnessFactor, mix(0.12, 0.16, wetRoughNoise), wetCollarR * 0.98);
       `)
-      .replace('#include <normal_fragment_maps>', /* glsl */ `
+      .replace('#include <normal_fragment_maps>', isMobileTerr ? '#include <normal_fragment_maps>' : /* glsl */ `
         #include <normal_fragment_maps>
         {
           float distN = length(cameraPosition - vTerrainWorldPos);
@@ -1002,9 +1007,9 @@ export function createMeadowPond(sunDir, renderer) {
   const vpW = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1280;
   const vpH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : 720;
   const isPortRt = vpW < vpH;
-  // Aspect-matched planar reflection RT (320x480 mobile portrait, 384x256 mobile landscape, 640x360 desktop)
-  const reflW = isMobileRt ? (isPortRt ? 320 : 384) : 640;
-  const reflH = isMobileRt ? (isPortRt ? 480 : 256) : 360;
+  // Aspect-matched planar reflection RT (256x384 mobile portrait, 320x200 mobile landscape, 640x360 desktop)
+  const reflW = isMobileRt ? (isPortRt ? 256 : 320) : 640;
+  const reflH = isMobileRt ? (isPortRt ? 384 : 200) : 360;
 
   const reflectTarget = new THREE.WebGLRenderTarget(reflW, reflH, {
     minFilter: THREE.LinearFilter,
@@ -1114,6 +1119,7 @@ export function createMeadowPond(sunDir, renderer) {
       vec2 p3 = mat2(0.500, -0.866,  0.866, 0.500) * p;
       vec2 uv1 = vec2(p1.x * 0.38 + t * 0.08, p1.y * 0.68 - t * 0.11);
       vec2 uv2 = vec2(p2.x * 0.85 - t * 0.11, p2.y * 1.35 + t * 0.14);
+      if (uIsMobile > 0.5) return noise(uv1) * 0.62 + noise(uv2) * 0.38;
       vec2 uv3 = vec2(p3.x * 1.85 + t * 0.18, p3.y * 2.55 - t * 0.16);
       return noise(uv1) * 0.50 + noise(uv2) * 0.32 + noise(uv3) * 0.18;
     }
@@ -1132,7 +1138,7 @@ export function createMeadowPond(sunDir, renderer) {
     // (dims underwater caustics & shallow bed naturally inside tree shadows along the right, back & left banks)
     float getOakCanopySunMask(vec2 xz, vec3 L) {
       vec2 shadowProj = -L.xz / max(L.y, 0.28);
-      float dapple = noise(xz * 1.65 + vec2(2.1, -1.4)) * 0.62 + noise(xz * 3.80 - vec2(1.7, 3.2)) * 0.38;
+      float dapple = (uIsMobile > 0.5) ? 0.5 : (noise(xz * 1.65 + vec2(2.1, -1.4)) * 0.62 + noise(xz * 3.80 - vec2(1.7, 3.2)) * 0.38);
       // 7 lakeside oak crowns: (x, z, crownRadius, crownMidHeight)
       const vec4 oakCrowns[7] = vec4[7](
         vec4(-18.8,   5.2, 4.4, 6.2),
@@ -1327,15 +1333,20 @@ export function createMeadowPond(sunDir, renderer) {
       vec2 cP2 = mat2(0.766, -0.643, 0.643, 0.766) * (refrXZ - cWarp * 0.70) * 2.35 * 2.4 + vec2(-uTime * 0.16, uTime * 0.20);
       float r1 = 1.0 - abs(noise(cP1) * 2.0 - 1.0);
       float r2 = 1.0 - abs(noise(cP2) * 2.0 - 1.0);
-      float r3 = 1.0 - abs(noise(cP1 * 1.95 + vec2(2.7, -4.1)) * 2.0 - 1.0);
-      // Multi-scale caustic scale breakup + natural oak-canopy shadow attenuation
-      float causScaleBreak = 0.72 + 0.52 * noise(refrXZ * 0.52 + vec2(1.9, -2.7));
-      float rBroad = 1.0 - abs(noise(cP1 * 0.54 + vec2(-1.8, 3.1)) * 2.0 - 1.0);
-      float filA = pow(clamp(r1 * 0.52 + r2 * 0.48, 0.0, 1.0), 7.0);
-      float filB = pow(clamp(r2 * 0.50 + r3 * 0.50, 0.0, 1.0), 7.5);
-      float filBroad = pow(clamp(rBroad * 0.62 + r1 * 0.38, 0.0, 1.0), 5.5) * 0.34;
       float sunInc = clamp(dot(N, L), 0.25, 1.0);
-      float sharpCaus = (filA * 0.58 + filB * 0.50 + filBroad) * 0.42 * causScaleBreak * (0.65 + 0.55 * sunInc);
+      float sharpCaus;
+      if (uIsMobile > 0.5) {
+        float filA = pow(clamp(r1 * 0.52 + r2 * 0.48, 0.0, 1.0), 6.5);
+        sharpCaus = filA * 0.52 * (0.65 + 0.55 * sunInc);
+      } else {
+        float r3 = 1.0 - abs(noise(cP1 * 1.95 + vec2(2.7, -4.1)) * 2.0 - 1.0);
+        float causScaleBreak = 0.72 + 0.52 * noise(refrXZ * 0.52 + vec2(1.9, -2.7));
+        float rBroad = 1.0 - abs(noise(cP1 * 0.54 + vec2(-1.8, 3.1)) * 2.0 - 1.0);
+        float filA = pow(clamp(r1 * 0.52 + r2 * 0.48, 0.0, 1.0), 7.0);
+        float filB = pow(clamp(r2 * 0.50 + r3 * 0.50, 0.0, 1.0), 7.5);
+        float filBroad = pow(clamp(rBroad * 0.62 + r1 * 0.38, 0.0, 1.0), 5.5) * 0.34;
+        sharpCaus = (filA * 0.58 + filB * 0.50 + filBroad) * 0.42 * causScaleBreak * (0.65 + 0.55 * sunInc);
+      }
       float causDepthMask = smoothstep(0.04, 0.16, depth) * (1.0 - smoothstep(0.75, 1.15, depth));
       float causShadowAtten = mix(0.14, 1.0, smoothstep(0.18, 0.88, canopySun));
       submergedBed += vec3(1.22, 1.06, 0.74) * (gpgpuCaus * 0.24 + sharpCaus * 1.12) * causDepthMask * causShadowAtten;
@@ -1548,7 +1559,7 @@ export function createMeadowPond(sunDir, renderer) {
     return [clamp(u, 0.04, 0.96), clamp(v, 0.04, 0.96)];
   }
 
-  let simWakeTimer = 1.8; // Initial calm settle (~1.8s), then idle-sleep until tap/drag
+  let simWakeTimer = isMobileRt ? 0.6 : 1.8; // Fast 0.6s mobile settle (1.8s desktop), then idle-sleep until tap/drag
 
   function addDropWorld(wx, wz, radiusMeters = 0.68, strength = -0.28) {
     if (!gpgpu) return;
@@ -1614,7 +1625,7 @@ export function createMeadowPond(sunDir, renderer) {
   const causLightVec = new THREE.Vector3();
   if (gpgpu) {
     addDropWorld(-6.2, -10.2, 0.48, -0.018);
-    simWakeTimer = 1.8;
+    simWakeTimer = isMobileRt ? 0.6 : 1.8;
     for (let s = 0; s < 5; s++) gpgpu.step();
     gpgpu.updateNormals();
     if (causticsGen) {
@@ -1628,6 +1639,7 @@ export function createMeadowPond(sunDir, renderer) {
   const prevCamMat = new THREE.Matrix4();
   let lastCamFov = -1;
   let reflFrame = 0;
+  let lastReflFrame = -999;
   let causFrame = 0;
   let hasFirstRefl = false;
   let refractDirty = true;
@@ -1652,16 +1664,17 @@ export function createMeadowPond(sunDir, renderer) {
       }
     }
 
-    // Camera-aware reflection cadence (ported from desert-oasis-threejs):
-    // - Update immediately whenever camera moves (zero reflection lag/judder during orbit)
-    // - When camera is static, 0 full-scene reflection/refraction passes except on sky bake refresh
+    // Camera-aware reflection cadence:
+    // - Desktop: immediate update on camera motion; 0 passes when idle
+    // - Mobile: require >0.035 camera delta, max every 4th frame, 0 passes when idle (foliage excluded in reflection)
     const fIdx = reflFrame++;
     camera.updateMatrixWorld();
+    const camDeltaThresh = isMobileRt ? 0.035 : 1e-5;
     let camMoved = !hasFirstRefl || (Math.abs(camera.fov - lastCamFov) > 1e-4);
     if (!camMoved) {
       const a = camera.matrixWorld.elements, b = prevCamMat.elements;
       for (let i = 0; i < 16; i++) {
-        if (Math.abs(a[i] - b[i]) > 1e-5) { camMoved = true; break; }
+        if (Math.abs(a[i] - b[i]) > camDeltaThresh) { camMoved = true; break; }
       }
     }
     if (camMoved) {
@@ -1673,7 +1686,8 @@ export function createMeadowPond(sunDir, renderer) {
     }
 
     const doRefract = !isMobileRt && ((fIdx === 0) || refractDirty);
-    const doReflect = (fIdx === 0) || !!skyRefreshed || reflectDirty;
+    const mobileReflReady = !isMobileRt || (fIdx === 0) || ((fIdx - lastReflFrame) >= 4);
+    const doReflect = (fIdx === 0) || !!skyRefreshed || (reflectDirty && mobileReflReady);
 
     if (doRefract) {
       refractDirty = false;
@@ -1690,7 +1704,7 @@ export function createMeadowPond(sunDir, renderer) {
       mesh.visible = true;
     }
 
-    if (doReflect) reflectDirty = false;
+    if (doReflect) { reflectDirty = false; lastReflFrame = fIdx; }
 
     if (!doReflect) return;
     reflectCam.copy(camera);
