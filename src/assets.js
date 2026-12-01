@@ -45,6 +45,36 @@ export const CLOUD_SHADOW_GLSL = /* glsl */ `
   }
 `;
 
+
+// Shared live uniform to skip post-sRGB mobile grade during linear HDR planar reflection passes
+export const MOBILE_GRADE_UNIFORMS = {
+  uInReflPass: { value: 0.0 },
+};
+
+// Exact post-sRGB Kodak 2383 + Lake District green oversaturation restraint matching desktop postMat (0 extra passes)
+export const MOBILE_FILMIC_GRADE_GLSL = /* glsl */ `
+  vec3 applyMobileFilmicGrade(vec3 col) {
+    col = clamp(col, 0.0, 1.0);
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 grade = mix(vec3(0.93, 0.98, 1.05), vec3(1.00, 1.00, 0.98), smoothstep(0.06, 0.46, luma));
+    grade = mix(grade, vec3(1.03, 1.00, 0.94), smoothstep(0.46, 0.88, luma));
+    col *= grade;
+    float maxC = max(col.r, max(col.g, col.b));
+    float minC = min(col.r, min(col.g, col.b));
+    float sat = (maxC - minC) / max(maxC, 0.001);
+    float gLuma = dot(col, vec3(0.299, 0.587, 0.114));
+    float vibBoost = 0.09 * (1.0 - sat) * (1.0 - smoothstep(0.78, 0.98, gLuma));
+    col = mix(vec3(gLuma), col, 1.0 + vibBoost);
+    float greenExcess = max(0.0, col.g - max(col.r, col.b));
+    float greenRoll = clamp(greenExcess * 0.72, 0.0, 0.24);
+    col = mix(col, vec3(gLuma) * vec3(1.02, 0.99, 0.96), greenRoll);
+    col.g -= greenExcess * 0.085;
+    col = mix(col + vec3(0.022, 0.027, 0.034), col, smoothstep(0.0, 0.34, gLuma));
+    col = mix(col, col * col * (3.0 - 2.0 * col), 0.05);
+    return clamp(col, 0.0, 1.0);
+  }
+`;
+
 export const OAK_CONTACT_AO_GLSL = /* glsl */ `
   float getOakTrunkContactAO(vec3 wp) {
     if (wp.z < -30.0 || wp.z > 18.0) return 1.0;
@@ -92,6 +122,9 @@ export const REAL_SCAN_URIS = {
   barkRough:       'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bark_brown_02/bark_brown_02_rough_1k.jpg',
   realLeavesDiff:  'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leaves_forest_ground/leaves_forest_ground_diff_1k.jpg',
   realLeavesNor:   'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leaves_forest_ground/leaves_forest_ground_nor_gl_1k.jpg',
+  leafyGrassDiff:  'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leafy_grass/leafy_grass_diff_1k.jpg',
+  leafyGrassNor:   'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leafy_grass/leafy_grass_nor_gl_1k.jpg',
+  leafyGrassRough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leafy_grass/leafy_grass_rough_1k.jpg',
 };
 
 const _texLoader = new THREE.TextureLoader();
@@ -150,6 +183,9 @@ export const REAL_SCANS = {
   barkRough:       loadRealScanTex(REAL_SCAN_URIS.barkRough, false, 1, 1),
   realLeavesDiff:  loadRealScanTex(REAL_SCAN_URIS.realLeavesDiff, true, 2, 2),
   realLeavesNor:   loadRealScanTex(REAL_SCAN_URIS.realLeavesNor, false, 2, 2),
+  leafyGrassDiff:  loadRealScanTex(REAL_SCAN_URIS.leafyGrassDiff, true, 1, 1),
+  leafyGrassNor:   loadRealScanTex(REAL_SCAN_URIS.leafyGrassNor, false, 1, 1),
+  leafyGrassRough: loadRealScanTex(REAL_SCAN_URIS.leafyGrassRough, false, 1, 1),
 };
 
 export function applyScanAnisotropy(maxAniso, isMobile = false) {
@@ -279,89 +315,28 @@ export function getRiverSignedDistance(x, z) {
 }
 
 // =========================================================================
-// 4. CRAGGY REAL-DEM LAKE DISTRICT PEAKS & EROSION GULLY HEIGHTMAP
+// 4. ROLLING PASTORAL ENGLISH MEADOW HILLS & LAKE BASIN HEIGHTMAP
 // =========================================================================
-function mtnHash2D(ix, iz) {
-  const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
-  return n - Math.floor(n);
-}
-
-function mtnNoise2D(x, z) {
-  const ix = Math.floor(x), iz = Math.floor(z);
-  const fx = x - ix, fz = z - iz;
-  const ux = fx * fx * (3.0 - 2.0 * fx);
-  const uz = fz * fz * (3.0 - 2.0 * fz);
-  const a = mtnHash2D(ix, iz), b = mtnHash2D(ix + 1, iz);
-  const c = mtnHash2D(ix, iz + 1), d = mtnHash2D(ix + 1, iz + 1);
-  return (a + (b - a) * ux) + ((c - a) + (a - b - c + d) * ux) * uz;
-}
-
-function ridgedMtnFbm(x, z) {
-  // 4-octave Musgrave ridged-multifractal (1.0 - abs(noise)) for authentic Lake District craggy fell shoulders & buttresses
-  let sum = 0.0;
-  let amp = 0.54;
-  let freq = 0.030;
-  let weight = 1.0;
-  const wx = (mtnNoise2D(x * 0.017 + 3.1, z * 0.017 - 1.7) - 0.5) * 15.0;
-  const wz = (mtnNoise2D(x * 0.017 - 2.4, z * 0.017 + 4.3) - 0.5) * 15.0;
-  let px = x + wx;
-  let pz = z + wz;
-  for (let o = 0; o < 4; o++) {
-    const n = mtnNoise2D(px * freq + o * 17.3, pz * freq - o * 11.7);
-    let r = 1.0 - Math.abs(n * 2.0 - 1.0);
-    r = r * r;
-    r *= weight;
-    weight = clamp(r * 1.65, 0.26, 1.0);
-    sum += r * amp;
-    const nx = px * 0.80 - pz * 0.60;
-    const nz = px * 0.60 + pz * 0.80;
-    px = nx;
-    pz = nz;
-    freq *= 1.90;
-    amp *= 0.48;
-  }
-  return sum;
-}
-
-function erosionGully2D(x, z) {
-  // Recessed down-slope V-shaped erosion gullies & couloirs carving directional shadow crevices on distant fells
-  const gx = x * 0.064 + Math.sin(z * 0.034) * 1.15;
-  const gz = z * 0.026;
-  const n1 = Math.abs(mtnNoise2D(gx, gz) * 2.0 - 1.0);
-  const n2 = Math.abs(mtnNoise2D(gx * 2.02 + 5.1, gz * 1.82 - 3.4) * 2.0 - 1.0);
-  const chute1 = 1.0 - smoothstep(0.0, 0.40, n1);
-  const chute2 = 1.0 - smoothstep(0.0, 0.34, n2);
-  return chute1 * 0.66 + chute2 * 0.34;
-}
-
-function fellTerraceNoise2D(x, z) {
-  // Asymmetrical Lake District glacial ridge & shoulder-bench modulation
-  const a = 0.5 + 0.5 * Math.sin(x * 0.048 + z * 0.036 + Math.sin(z * 0.025) * 1.4);
-  const b = 0.5 + 0.5 * Math.cos(x * 0.085 - z * 0.062 + 1.2);
-  const c = 0.5 + 0.5 * Math.sin(x * 0.15 + z * 0.11 - 0.7);
-  const raw = a * 0.56 + b * 0.30 + c * 0.14;
-  return raw + 0.06 * Math.sin(raw * Math.PI * 3.0);
-}
-
 export function getTerrainHeight(x, z) {
   const sdPond = getPondSignedDistance(x, z);
-  const sdStream = getStreamSignedDistance(x, z);
 
   // Sample real USGS/SRTM AWS Terrarium Lake District DEM elevation [0..1]
   const uDem = clamp((x + 115.0) / 230.0, 0.0, 1.0);
   const vDem = clamp((z + 173.0) / 210.0, 0.0, 1.0);
   const realDem = sampleRealDem(uDem, vDem);
   const realDemFine = sampleRealDem(clamp(uDem * 1.85 - 0.30, 0, 1), clamp(vDem * 1.85 - 0.20, 0, 1));
-  const realDemCrag = sampleRealDem(clamp(uDem * 3.10 - 0.80, 0, 1), clamp(vDem * 3.10 - 0.70, 0, 1));
+
+  // Calm flank hills gently in far background (z < -42) so distant horizon stays open & pastoral
+  const farFlankCalm = 1.0 - smoothstep(-42.0, -92.0, z) * 0.52;
 
   // Rolling English meadow hills framing the lake basin
   const leftHill =
     smoothstep(-7.5, -34.0, x) * (3.8 + 3.0 * smoothstep(-14.0, -48.0, x)) *
-    (0.70 + 0.55 * realDem);
+    (0.70 + 0.55 * realDem) * farFlankCalm;
 
   const rightHill =
     smoothstep(8.0, 36.0, x) * (4.2 + 3.4 * smoothstep(16.0, 52.0, x)) *
-    (0.70 + 0.55 * realDem);
+    (0.70 + 0.55 * realDem) * farFlankCalm;
 
   const fgBank =
     smoothstep(4.2, 19.5, z) * 1.50 +
@@ -378,43 +353,24 @@ export function getTerrainHeight(x, z) {
       + 1.65 * realDemFine
     );
 
-  // Broad, sweeping, asymmetrical Lake District terraced fells with flat/broad shoulder ridges & deep glacial valleys (ZERO pointy pyramids!)
-  const mtnT = smoothstep(-40.0, -82.0, z);
-  const farMtnT = smoothstep(-74.0, -142.0, z);
+  // Gentle, serene rolling pastoral English meadow hills (y ≈ 1.8–5.8m) opening cleanly into cumulus sky & rainbow
+  const farPastoralT = smoothstep(-38.0, -76.0, z);
+  const pastoralWave =
+    0.85
+    + 1.05 * (0.5 + 0.5 * Math.sin(x * 0.025 + z * 0.017 + 0.5))
+    + 0.70 * (0.5 + 0.5 * Math.cos(x * 0.042 - z * 0.023 - 0.9))
+    + 0.42 * (0.5 + 0.5 * Math.sin(x * 0.018 - z * 0.031 + 1.4))
+    + 0.78 * (realDem - 0.35);
+  // Soft central pastoral valley dipping gently so the rainbow & volumetric sky open wide above the lake
+  const centralValleyDip = Math.exp(-Math.pow((x + 3.0) / 36.0, 2.0)) * 0.90;
+  const farPastoralHills = farPastoralT * Math.max(0.35, pastoralWave - centralValleyDip);
 
-  // Broad flat-topped super-Gaussian Lake District fell massifs (wide horizontal-to-vertical aspect ratio, ZERO pointy pyramids!)
-  const xWarp = x + Math.sin(z * 0.024) * 12.0;
-  const westShoulder = Math.exp(-Math.pow(Math.abs((xWarp + 66.0) / 56.0), 2.6)) * 10.4;
-  const westLowerBench = Math.exp(-Math.pow(Math.abs((xWarp + 28.0) / 46.0), 2.4)) * 6.2;
-  const centralGlacialPass = -Math.exp(-Math.pow((xWarp + 6.0) / 22.0, 2.0)) * 4.2;
-  const eastTerrace = Math.exp(-Math.pow(Math.abs((xWarp - 44.0) / 50.0), 2.6)) * 14.2;
-  const farEastMassif = Math.exp(-Math.pow(Math.abs((xWarp - 92.0) / 56.0), 2.4)) * 15.0;
-
-  const fellMacro = Math.max(0.0, westShoulder + westLowerBench + eastTerrace + farEastMassif + centralGlacialPass);
-
-  // Real DEM elevation with broad-shoulder saturation (crisp crag texture without isolated sharp DEM cones!)
-  const demSmooth = Math.tanh(realDem * 1.45) * 7.8 + (realDemFine - 0.5) * 3.2;
-
-  // Stepped geological fell benches, asymmetrical shoulder spurs & deep glacial valleys
-  const terraceVal = fellTerraceNoise2D(x * 0.90 + realDem * 6.0, z * 0.78 - realDemFine * 4.8);
-  const glacialValley = -Math.pow(Math.max(0.0, Math.sin(x * 0.072 - z * 0.046 + realDem * 1.8)), 2.2) * 3.8;
-  const cragBench = (terraceVal - 0.48) * 5.2 + (realDemCrag - 0.5) * 2.6 + glacialValley;
-
-  // Multi-octave ridged-multifractal craggy Lake District fell silhouettes & erosion gullies strictly for z < -65
-  // (foreground, midground meadow, trees, and pond remain 100% untouched!)
-  const cragMask = smoothstep(-65.0, -88.0, z);
-  const ridgedCrags = cragMask > 0.0001 ? ridgedMtnFbm(x, z) : 0.0;
-  const gullies = cragMask > 0.0001 ? erosionGully2D(x, z) : 0.0;
-  const rockyButtress = cragMask * ((ridgedCrags - 0.34) * 12.6 - gullies * 4.9);
-
-  const smoothCrestBench = (terraceVal - 0.48) * 4.4 + (realDemCrag - 0.5) * 1.35 * (1.0 - farMtnT * 0.55) + glacialValley * 0.85;
-  const rawMtn =
-    mtnT * (fellMacro * 0.60 + demSmooth * 0.56 + smoothCrestBench * 0.74) +
-    farMtnT * (fellMacro * 0.64 + demSmooth * 0.66 + smoothCrestBench * 0.82);
-  const baseMtn = 26.5 * Math.tanh(Math.max(0.0, rawMtn) / 24.0);
-  const mountains = Math.max(0.0, baseMtn + rockyButtress * (0.60 + 0.40 * farMtnT));
-
-  let landY = 0.16 + leftHill + rightHill + fgBank + fgNearLeftLift + midBackRoll + (realDemFine - 0.45) * 0.55 + mountains;
+  let landY = 0.16 + leftHill + rightHill + fgBank + fgNearLeftLift + midBackRoll + (realDemFine - 0.45) * 0.55 + farPastoralHills;
+  if (farPastoralT > 0.001) {
+    // Smoothly bound distant rolling hills to y ≈ 1.8–5.8m with broad soft undulations
+    const pastoralCapped = 1.85 + 3.95 * Math.tanh(Math.max(0.0, landY - 1.85) / 4.2);
+    landY = landY * (1.0 - farPastoralT) + pastoralCapped * farPastoralT;
+  }
 
   if (sdPond < 0.0) {
     const inward = clamp(-sdPond / 5.0, 0.0, 1.0);
@@ -448,6 +404,57 @@ export function createRng(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+
+// =========================================================================
+// 5. 256x256 RGBA HALF-FLOAT TERRAIN HEIGHT + POND-SD DATA TEXTURE (~512 KB VRAM)
+// =========================================================================
+// Covers PlaneGeometry(230, 210) translated to z = -68 -> x: [-115..115], z: [-173..37]
+// Native LinearFilter on WebGL2 RGBA16F works on 100% of mobile GPUs & SwiftShader
+export const TERRAIN_MAP_BOUNDS = {
+  minX: -115.0,
+  width: 230.0,
+  minZ: -173.0,
+  depth: 210.0,
+};
+
+let _cachedTerrainDataTex = null;
+export function getTerrainDataTexture() {
+  if (_cachedTerrainDataTex) return _cachedTerrainDataTex;
+  const size = 256;
+  const data = new Uint16Array(size * size * 4);
+  const toHalf = THREE.DataUtils.toHalfFloat;
+  const { minX, width, minZ, depth } = TERRAIN_MAP_BOUNDS;
+  const eps = 0.85;
+  for (let iy = 0; iy < size; iy++) {
+    const v = (iy + 0.5) / size;
+    const z = minZ + v * depth;
+    for (let ix = 0; ix < size; ix++) {
+      const u = (ix + 0.5) / size;
+      const x = minX + u * width;
+      const h = getTerrainHeight(x, z);
+      const sd = getPondSignedDistance(x, z);
+      const hx = (getTerrainHeight(x + eps, z) - getTerrainHeight(x - eps, z)) / (2.0 * eps);
+      const hz = (getTerrainHeight(x, z + eps) - getTerrainHeight(x, z - eps)) / (2.0 * eps);
+      const slope = Math.hypot(hx, hz);
+      const off = (iy * size + ix) * 4;
+      data[off]     = toHalf(h);
+      data[off + 1] = toHalf(sd);
+      data[off + 2] = toHalf(slope);
+      data[off + 3] = toHalf(1.0);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.HalfFloatType);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.flipY = false;
+  tex.needsUpdate = true;
+  _cachedTerrainDataTex = tex;
+  return tex;
 }
 
 export { WATER_LEVEL, SUN_DIRECTION, clamp, smoothstep };

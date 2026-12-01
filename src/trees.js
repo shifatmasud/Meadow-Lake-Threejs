@@ -6,6 +6,8 @@ import {
   MEADOW_TREE_SPECS,
   CLOUD_SHADOW_UNIFORMS,
   CLOUD_SHADOW_GLSL,
+  MOBILE_GRADE_UNIFORMS,
+  MOBILE_FILMIC_GRADE_GLSL,
 } from './assets.js';
 
 // =========================================================================
@@ -620,18 +622,19 @@ export function createMeadowTrees(sunDir) {
     metalness: 0.0,
   });
   const hazeColor = new THREE.Color('#b8d8f0');
-  barkMat.customProgramCacheKey = () => 'meadow-bark-oak-v15';
+  barkMat.customProgramCacheKey = () => `meadow-bark-oak-v16-${isMobileTree ? 'm' : 'd'}`;
   barkMat.onBeforeCompile = (shader) => {
     shader.uniforms.uHazeColor = { value: hazeColor };
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uCloudTime = CLOUD_SHADOW_UNIFORMS.uTime;
     shader.uniforms.uCloudSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uCloudCover = CLOUD_SHADOW_UNIFORMS.uCloudCover;
+    shader.uniforms.uInReflPass = MOBILE_GRADE_UNIFORMS.uInReflPass;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aLocalY;\nvarying vec3 vBarkWorldPos;\nvarying vec3 vBarkWorldNorm;\nvarying float vBarkLocalY;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvBarkWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvBarkWorldNorm = normalize(mat3(modelMatrix) * objectNormal);\nvBarkLocalY = aLocalY;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 uHazeColor;\nuniform vec3 uSunDir;\nvarying vec3 vBarkWorldPos;\nvarying vec3 vBarkWorldNorm;\nvarying float vBarkLocalY;\n${CLOUD_SHADOW_GLSL}`)
+      .replace('#include <common>', `#include <common>\nuniform vec3 uHazeColor;\nuniform vec3 uSunDir;\nuniform float uInReflPass;\nvarying vec3 vBarkWorldPos;\nvarying vec3 vBarkWorldNorm;\nvarying float vBarkLocalY;\n${CLOUD_SHADOW_GLSL}\n${isMobileTree ? MOBILE_FILMIC_GRADE_GLSL : ''}`)
       .replace('#include <roughnessmap_fragment>', /* glsl */ `
         #include <roughnessmap_fragment>
         float sunFaceBarkR = clamp(dot(normalize(vBarkWorldNorm), normalize(uSunDir)), 0.0, 1.0);
@@ -678,6 +681,9 @@ export function createMeadowTrees(sunDir) {
         float dist = length(cameraPosition - vBarkWorldPos);
         float aerial = smoothstep(56.0, 165.0, dist) * 0.58;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, aerial);
+      `)
+      .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
+        ${isMobileTree ? 'if (uInReflPass < 0.5) { gl_FragColor.rgb = applyMobileFilmicGrade(gl_FragColor.rgb); }' : ''}
       `);
   };
 
@@ -701,7 +707,7 @@ export function createMeadowTrees(sunDir) {
     side: THREE.DoubleSide,
   });
 
-  canopyMat.customProgramCacheKey = () => `meadow-canopy-oak-v21-${isMobileTree ? 'm' : 'd'}`;
+  canopyMat.customProgramCacheKey = () => `meadow-canopy-oak-v22-${isMobileTree ? 'm' : 'd'}`;
   canopyMat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uCloudTime = CLOUD_SHADOW_UNIFORMS.uTime;
@@ -711,6 +717,7 @@ export function createMeadowTrees(sunDir) {
     shader.uniforms.uWindAmp = windUniforms.uWindAmp;
     shader.uniforms.uHazeColor = { value: hazeColor };
     shader.uniforms.uRealLeavesDiff = { value: REAL_SCANS.realLeavesDiff };
+    shader.uniforms.uInReflPass = MOBILE_GRADE_UNIFORMS.uInReflPass;
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nattribute float aCrownRadNorm;\nuniform float uTime;\nuniform float uWindAmp;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\nvarying float vCanCloudShadow;\n${CLOUD_SHADOW_GLSL}`)
@@ -732,7 +739,7 @@ export function createMeadowTrees(sunDir) {
       `);
 
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uSunDir;\nuniform vec3 uHazeColor;\nuniform sampler2D uRealLeavesDiff;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\nvarying float vCanCloudShadow;')
+      .replace('#include <common>', `#include <common>\nuniform vec3 uSunDir;\nuniform vec3 uHazeColor;\nuniform float uInReflPass;\nuniform sampler2D uRealLeavesDiff;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\nvarying float vCanCloudShadow;\n${isMobileTree ? MOBILE_FILMIC_GRADE_GLSL : ''}`)
       .replace('#include <map_fragment>', /* glsl */ `
         #ifdef USE_MAP
           vec4 sampledDiffuseColor = texture2D( map, vMapUv );
@@ -814,6 +821,9 @@ export function createMeadowTrees(sunDir) {
         float dist = length(cameraPosition - vCanWorldPos);
         float aerial = smoothstep(56.0, 165.0, dist) * 0.66;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, aerial);
+      `)
+      .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
+        ${isMobileTree ? 'if (uInReflPass < 0.5) { gl_FragColor.rgb = applyMobileFilmicGrade(gl_FragColor.rgb); }' : ''}
       `);
   };
 

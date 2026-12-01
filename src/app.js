@@ -62,7 +62,7 @@ function createMeadowAudioEngine() {
 
       const windSrc = ctx.createBufferSource();
       windSrc.buffer = pinkBuf; windSrc.loop = true;
-      const windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
+      windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
       windGain = ctx.createGain(); windGain.gain.value = 0.22;
       windSrc.connect(windFilter); windFilter.connect(windGain); windGain.connect(masterGain);
       windSrc.start();
@@ -146,8 +146,7 @@ function initMeadowLakeScene() {
   const getDpr = (w = container.clientWidth || window.innerWidth || 1280, h = container.clientHeight || window.innerHeight || 720) => {
     const raw = window.devicePixelRatio || 1;
     if (isMobileDev) {
-      const maxDprForBudget = Math.sqrt(210000 / Math.max(1, w * h));
-      return Math.min(raw, 1.0, maxDprForBudget);
+      return Math.min(raw, 1.35);
     }
     return Math.min(raw, 1.2);
   };
@@ -158,7 +157,7 @@ function initMeadowLakeScene() {
   renderer.toneMappingExposure = isMobileDev ? 1.44 : 1.04;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = isMobileDev ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+  renderer.shadowMap.type = isMobileDev ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   container.appendChild(renderer.domElement);
@@ -194,12 +193,17 @@ function initMeadowLakeScene() {
   sunLight.position.copy(SUN_DIRECTION).multiplyScalar(78);
   sunLight.target.position.set(0.0, 0.0, -6.0);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(isMobileDev ? 512 : 2048, isMobileDev ? 512 : 2048);
-  sunLight.shadow.radius = 2.6;
-  sunLight.shadow.bias = -0.00055;
-  sunLight.shadow.normalBias = 0.055;
-  // Wide frustum so every lakeside and foreground oak casts crisp real shadows across the grasslands!
-  Object.assign(sunLight.shadow.camera, { left: -46, right: 46, top: 36, bottom: -36, near: 18, far: 160 });
+  sunLight.shadow.mapSize.set(isMobileDev ? 1024 : 2048, isMobileDev ? 1024 : 2048);
+  sunLight.shadow.radius = isMobileDev ? 2.8 : 2.6;
+  sunLight.shadow.bias = -0.00060;
+  sunLight.shadow.normalBias = isMobileDev ? 0.095 : 0.085;
+  // Wide desktop frustum; tighter mobile frustum focused on pond & mid-ground hillside for soft organic shadows
+  Object.assign(
+    sunLight.shadow.camera,
+    isMobileDev
+      ? { left: -34, right: 34, top: 28, bottom: -26, near: 18, far: 145 }
+      : { left: -46, right: 46, top: 36, bottom: -36, near: 18, far: 160 }
+  );
   scene.add(sunLight);
   scene.add(sunLight.target);
 
