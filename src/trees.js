@@ -641,10 +641,12 @@ export function createMeadowTrees(sunDir) {
         float dist = length(cameraPosition - vBarkWorldPos);
         float aerial = smoothstep(56.0, 165.0, dist) * 0.52;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, aerial);
-      `);
+      `)
+;
   };
 
   const trunkMesh = new THREE.Mesh(trunkGeo, barkMat);
+  trunkMesh.renderOrder = 3;
   trunkMesh.castShadow = true;
   trunkMesh.receiveShadow = true;
   trunkMesh.matrixAutoUpdate = false;
@@ -787,7 +789,8 @@ export function createMeadowTrees(sunDir) {
         float dist = length(cameraPosition - vCanWorldPos);
         float aerial = smoothstep(56.0, 165.0, dist) * 0.54;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, aerial);
-      `);
+      `)
+;
   };
 
   const crownRadArr = new Float32Array(canopySlots.length);
@@ -796,6 +799,7 @@ export function createMeadowTrees(sunDir) {
   }
   clusterGeo.setAttribute('aCrownRadNorm', new THREE.InstancedBufferAttribute(crownRadArr, 1));
   const canopyInst = new THREE.InstancedMesh(clusterGeo, canopyMat, canopySlots.length);
+  canopyInst.renderOrder = 3;
   canopyInst.castShadow = true;
   canopyInst.receiveShadow = false;
   canopyInst.customDepthMaterial = new THREE.MeshDepthMaterial({

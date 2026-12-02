@@ -1,4 +1,4 @@
-# Visual Lock Registry — Meadow Lake Three.js (`26d1240` + `7a470a9` + `a5c69b1` + `1c2e428` + `1a0cb26` + Pass 8 + Pass 9)
+# Visual Lock Registry — Meadow Lake Three.js (`26d1240` + `7a470a9` + `a5c69b1` + `1c2e428` + `1a0cb26` + Pass 8 + Pass 9 + Pass 10)
 
 > **MANDATORY RULE:** **DO NOT MODIFY** any locked system, parameter, palette, shader block, or file region listed in this document unless the user explicitly asks to unlock it.
 >
@@ -10,6 +10,7 @@
 > - `1a0cb26` (`fix(daytime-p7): organic caustic web & clear shoreline pebbles, seamless grass root collar, weathered mossy granite boulders`)
 > - Pass 8 (`feat(daytime-p8): unified 1:1 desktop pipeline across mobile & desktop; mobile only caps DPR 0.90 + antialias: false`)
 > - Pass 9 (`feat(daytime-p9): port exact forest-river-threejs water shader & volumetric shore foam lips; remove fake static caustics`)
+> - Pass 10 (`perf(daytime-p10): 1:1 zero-look-loss performance turbo + static non-moving sky optimization`)
 
 ---
 
@@ -147,3 +148,19 @@
   - **Pure Woodland Freshwater Beer-Lambert Optics & Schlick Fresnel:** Exact `forest-river-threejs` colorless attenuation (`sigmaA = vec3(0.46, 0.36, 0.48)`), smooth current swell + GPGPU surface normals (`smoothSwell + simN * 1.85`), Schlick Fresnel (`0.06 + 0.94 * pow(1.0 - NoV, 3.6) * uReflectStrength`, `uReflectStrength = 0.92`), planar reflection (`uReflectionMap`), and white-gold sun glint (`pow(NoH, 200.0) * 0.92`).
   - **Exact Volumetric Self-Shadowed Shore & Boulder Lip Foam:** Exact 2-tap directional sun-step volumetric foam (`fMacro`, `fMicro`, `foamSunLit`), meniscus `shoreLip` (`depth 0.02..0.22 m`), submerged boulder `rockCollar` (`validThickness 0.02..0.20 m`), and `eddyBand` lace (`foamShadowCol = vec3(0.42, 0.40, 0.33)`, `foamCrestCol = vec3(0.96, 0.92, 0.82)`).
   - **Pond Basin Containment & Unified 1:1 Pipeline:** Preserves `vPondSd > -0.10 || depth <= 0.001` discard and `basinEdgeMask = smoothstep(-0.10, -0.26, vPondSd)` so zero water leaks behind shoreline rocks, while maintaining `0` mobile-only branches (`calls: 13`, `triangles: 240,516`, `programs: 19`, `skyBakeCount: 1`, `bakedGroundCount: 2`, `reflectionRenderCount: 1` across Desktop & Mobile).
+
+---
+
+## 11. Pass 10 Lock — 1:1 Zero-Look-Loss Performance Turbo & Static Non-Moving Sky (LOCKED)
+
+- **Device & Pipeline Parity (`src/app.js`):**
+  - **DPR Cap:** `0.90` on mobile (`370×823` on `412×915`), `1.0`–`1.2` on desktop (`1280×720` at DPR `1.0`).
+  - **Antialiasing:** `antialias: false` on mobile, `antialias: true` on desktop (`antialias: !isMobileDev`).
+  - **Zero Mobile-Only Visual/Shader Branches:** Desktop and Mobile run the exact same 1:1 shaders, geometry, textures, grass, lake, rocks, and post-FX (`calls: 13`, `triangles: 240,516`, `programs: 19`, `skyBakeCount: 1`, `bakedGroundCount: 2`, `reflectionRenderCount: 1`).
+- **Locked Scene Elements:** Curvy 4-seg foreground `grassInstA` + `20m × 20m` frustum-culled `grassInstB` chunks, exact `forest-river-threejs` water shader & volumetric shore foam lips, weathered mossy granite boulders (`rockInst`), and **static non-moving sky** (`sky.update = () => {}`; `CLOUD_SHADOW_UNIFORMS.uTime` frozen at `0.0`, re-baking only on slider changes).
+- **5 Locked Zero-Look-Loss 1:1 Optimizations:**
+  1. **ROI #1 — Ultra-Lean `refractTarget` + Alternate-Frame Orbit Throttling (`src/world.js`, `src/app.js`):** `refractOnlyHide` (`[trees.group, sky]`) hidden during `refractTarget` (with `rend.shadowMap.needsUpdate` preserved so the `2048×2048` shadow map never bakes with trees hidden); active orbit alternates `refractTarget` (even frames) and `reflectTarget` (odd frames) with a `settlePending` flag snapping any skipped pass fresh on the first idle frame (`-50%` reflection renders during orbit).
+  2. **ROI #2 — Zero Live PCF Shadow Sampling on `terrain` & `grassInstA` (`src/world.js`, `src/foliage.js`):** `terrain.receiveShadow = false` and `grassInstA.receiveShadow = false` during live rendering (while `terrain.bakeMesh.receiveShadow = true` captures exact `2048×2048` `PCFShadowMap` oak shadows into `uBakedGround.a`). Live terrain and `grassInstA` attenuate `directDiffuse` (`mix(0.16, 1.0, bakedSun)`), `directSpecular`, and `sunLitMask` via `uBakedGround.a` (`meadow-terrain-pastoral-v53-p10`, `meadow-foliage-realbotany-v56-p10-*`).
+  3. **ROI #3 — `postMat` Sky SSAO Early-Out + Shared FXAA/Bloom Taps (`src/app.js`):** Single `centerDepth = getLinearDepth(vUv)` read skips all 4 SSAO `tDepth` fetches when `centerDepth > 42.0` (`ao = 1.0`), and 4-tap bloom reuses the 4 diagonal FXAA corner samples (`rgbNW`, `rgbNE`, `rgbSW`, `rgbSE`), cutting `postMat` from 13 full-screen fetches down to 9 (and 5 on sky pixels).
+  4. **ROI #4 — Early Behind-Camera Vertex Cull + Strict Front-to-Back Early-Z Order (`src/foliage.js`, `src/world.js`, `src/trees.js`):** `grassInstA` runs `behindCamCulled` (`dot < -0.25`) and bounds checks BEFORE `uTerrainMap`/`uBakedGround` texture fetches and clips culled vertices (`gl_Position = vec4(2.0, 2.0, 2.0, 1.0)`). Strict front-to-back `renderOrder`: `terrain` (`1`), `rocks` (`2`), `trees` (`3`), `grassInstA` (`4`), `grassInstB` chunks (`5`), `water` (`8`, spray `9`), and `sky` LAST (`10`, `LessEqualDepth`, `.xyww`).
+  5. **ROI #5 — Static Non-Moving Sky & Pre-Baked Static Cloud Shadows (`src/world.js`, `src/foliage.js`, `src/app.js`):** `CLOUD_SHADOW_UNIFORMS.uTime` frozen (`sky.update = () => {}`); static `getVolumetricCloudShadow(wp)` baked directly into `uBakedGround.rgb` in `bakeMat` (`meadow-terrain-ground-bake-v2-p10`), skipping live cloud-shadow FBM evaluation on `terrain` and `grass` when `uUseBakedGround > 0.5`.

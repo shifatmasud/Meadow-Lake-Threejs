@@ -62,7 +62,7 @@ function createMeadowAudioEngine() {
 
       const windSrc = ctx.createBufferSource();
       windSrc.buffer = pinkBuf; windSrc.loop = true;
-      windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
+      const windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
       windGain = ctx.createGain(); windGain.gain.value = 0.22;
       windSrc.connect(windFilter); windFilter.connect(windGain); windGain.connect(masterGain);
       windSrc.start();
@@ -275,6 +275,7 @@ function initMeadowLakeScene() {
 
   const water = createMeadowPond(SUN_DIRECTION, renderer);
   water.setReflectExclude(foliage.group);
+  water.setRefractOnlyHide([trees.group, sky]);
   water.setSkyReflUniform(sky.material.uniforms.uFastRefl);
   scene.add(water.mesh);
 
@@ -323,14 +324,13 @@ function initMeadowLakeScene() {
       void main() {
         vec3 col = texture(tDiffuse, vUv).rgb;
 
-        // Zero-cost 5-tap luma FXAA (0 extra draw calls, 0 extra RTs) for crisp mobile ridgelines, grass & oak twigs
+        // Shared 4 diagonal corner samples for both 5-tap luma FXAA and 4-tap bloom (cuts 4 full-screen fetches)
+        vec2 dUv = uTexelSize * 0.75;
+        vec3 rgbNW = texture(tDiffuse, clamp(vUv + vec2(-dUv.x, -dUv.y), vec2(0.001), vec2(0.999))).rgb;
+        vec3 rgbNE = texture(tDiffuse, clamp(vUv + vec2( dUv.x, -dUv.y), vec2(0.001), vec2(0.999))).rgb;
+        vec3 rgbSW = texture(tDiffuse, clamp(vUv + vec2(-dUv.x,  dUv.y), vec2(0.001), vec2(0.999))).rgb;
+        vec3 rgbSE = texture(tDiffuse, clamp(vUv + vec2( dUv.x,  dUv.y), vec2(0.001), vec2(0.999))).rgb;
         {
-          vec2 dUv = uTexelSize * 0.75;
-          vec3 rgbNW = texture(tDiffuse, clamp(vUv + vec2(-dUv.x, -dUv.y), vec2(0.001), vec2(0.999))).rgb;
-          vec3 rgbNE = texture(tDiffuse, clamp(vUv + vec2( dUv.x, -dUv.y), vec2(0.001), vec2(0.999))).rgb;
-          vec3 rgbSW = texture(tDiffuse, clamp(vUv + vec2(-dUv.x,  dUv.y), vec2(0.001), vec2(0.999))).rgb;
-          vec3 rgbSE = texture(tDiffuse, clamp(vUv + vec2( dUv.x,  dUv.y), vec2(0.001), vec2(0.999))).rgb;
-
           float lumaM  = fxaaLuma(col);
           float lumaNW = fxaaLuma(rgbNW);
           float lumaNE = fxaaLuma(rgbNE);
@@ -365,9 +365,10 @@ function initMeadowLakeScene() {
         // Near-field DoF bokeh disabled so every foreground wildflower renders razor-sharp
 
         {
+          // Sky & far-horizon SSAO early-out: skip all 4 tDepth fetches when centerDepth > 42.0 (ao = 1.0)
           float centerDepth = getLinearDepth(vUv);
-          float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-          if (centerDepth < 45.0) {
+          if (centerDepth <= 42.0) {
+            float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
             float occ = 0.0;
             float aoRad = clamp(0.009 * (10.0 / max(centerDepth, 3.0)), 0.0025, 0.011);
             float ang0 = ign * 1.570796;
@@ -383,14 +384,11 @@ function initMeadowLakeScene() {
             col *= mix(vec3(0.82, 0.88, 0.86), vec3(1.0), ssao);
           }
 
-          vec2 off = uTexelSize * 3.0;
-          vec3 bloom = vec3(0.0);
-          vec2 taps[4] = vec2[4](vec2(0.85, 0.85), vec2(-0.85, 0.85), vec2(0.85, -0.85), vec2(-0.85, -0.85));
-          for (int j = 0; j < 4; j++) {
-            vec3 bs = texture(tDiffuse, clamp(vUv + taps[j] * off, vec2(0.002), vec2(0.998))).rgb;
-            float bl = dot(bs, vec3(0.299, 0.587, 0.114));
-            bloom += bs * smoothstep(0.92, 1.48, bl);
-          }
+          vec3 bloom =
+              rgbNW * smoothstep(0.92, 1.48, dot(rgbNW, vec3(0.299, 0.587, 0.114)))
+            + rgbNE * smoothstep(0.92, 1.48, dot(rgbNE, vec3(0.299, 0.587, 0.114)))
+            + rgbSW * smoothstep(0.92, 1.48, dot(rgbSW, vec3(0.299, 0.587, 0.114)))
+            + rgbSE * smoothstep(0.92, 1.48, dot(rgbSE, vec3(0.299, 0.587, 0.114)));
           col += (bloom * 0.25) * uBloomWeight;
         }
 
@@ -663,6 +661,7 @@ function initMeadowLakeScene() {
     const v = parseFloat(e.target.value);
     CLOUD_SHADOW_UNIFORMS.uCloudCover.value = v;
     if (sky.markDirty) sky.markDirty();
+    pendingGroundBake = true;
     document.getElementById('val-clouds').textContent = Math.round(v * 100) + '%';
   });
   document.getElementById('inp-wind').addEventListener('input', (e) => {
