@@ -112,7 +112,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
     uprightCylBillboard = false,
   } = opts;
 
-  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v54-p6-${cacheTag}-${isMobile ? 'm' : 'd'}`;
+  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v55-p7-${cacheTag}-${isMobile ? 'm' : 'd'}`;
   const hazeColor = new THREE.Color('#b8d8f0');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -193,7 +193,7 @@ normal = vec3(0.0, 0.0, 1.0);`;
 bentN.y = max(bentN.y, 0.48);
 vec3 bladeN = normalize(mix(vec3(0.0, 1.0, 0.0), normalize(bentN), 0.26));
 float farNormBlend = smoothstep(${isMobile ? '5.5, 18.0' : '7.5, 24.0'}, vFolXzDist);
-float rootNormBlend = smoothstep(0.0, 0.30, vFolH) * mix(1.0, 0.12, farNormBlend);
+float rootNormBlend = smoothstep(0.16, 0.44, vFolH) * mix(1.0, 0.12, farNormBlend);
 vec3 folShadeN = normalize(mix(normalize(vTerrainSlopeNorm), bladeN, rootNormBlend));
 normal = normalize((viewMatrix * vec4(folShadeN, 0.0)).xyz);`;
     } else if (normalMode === 'tuft2d') {
@@ -567,9 +567,9 @@ ${fragNormalOverride}`)
         float farLandBlend = ${petalShading ? '0.0' : (normalMode === 'vfold3d' ? 'farNormBlend' : `smoothstep(${isMobile ? '5.5, 18.0' : '7.5, 24.0'}, vFolXzDist)`)};
         float detailKeep   = ${petalShading ? '1.0' : `(1.0 - smoothstep(${isMobile ? '4.5, 14.0' : '5.5, 17.5'}, vFolXzDist))`};
         float farTuftLift = ${petalShading ? '0.0' : 'max(smoothstep(48.0, 66.0, -vFolWorldPos.z), 1.0 - smoothstep(0.10, 0.85, vHillTaper))'};
-        float selfAO = mix(${petalShading ? '0.54, 1.10' : (normalMode === 'vfold3d' ? '0.68, 1.26' : '0.88, 1.12')}, smoothstep(${normalMode === 'vfold3d' ? '0.06' : '0.0'}, ${petalShading ? '0.72' : (normalMode === 'vfold3d' ? '0.74' : '0.68')}, vFolH));
+        float selfAO = mix(${petalShading ? '0.54, 1.10' : (normalMode === 'vfold3d' ? '1.00, 1.24' : '0.88, 1.12')}, smoothstep(${normalMode === 'vfold3d' ? '0.16' : '0.0'}, ${petalShading ? '0.72' : (normalMode === 'vfold3d' ? '0.76' : '0.68')}, vFolH));
         ${petalShading ? '' : 'selfAO = mix(1.0, selfAO, mix(0.10, 1.0, detailKeep)); selfAO = mix(selfAO, 1.10, farTuftLift * 0.96);'}
-        vec3 rootCoolTint = mix(${petalShading ? 'vec3(0.70, 0.74, 0.84)' : (normalMode === 'vfold3d' ? 'vec3(0.84, 0.90, 0.84)' : 'vec3(0.82, 0.92, 0.88)')}, vec3(1.0), smoothstep(0.0, 0.52, vFolH));
+        vec3 rootCoolTint = ${petalShading ? 'mix(vec3(0.70, 0.74, 0.84), vec3(1.0), smoothstep(0.0, 0.52, vFolH))' : (normalMode === 'vfold3d' ? 'vec3(1.0)' : 'mix(vec3(0.82, 0.92, 0.88), vec3(1.0), smoothstep(0.0, 0.52, vFolH))')};
         ${petalShading ? '' : 'rootCoolTint = mix(vec3(1.0), rootCoolTint, mix(0.08, 1.0, detailKeep)); rootCoolTint = mix(rootCoolTint, vec3(0.98, 1.01, 1.02), farTuftLift);'}
         float cSh = vCloudShadow;
         ${petalShading ? 'float pLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); diffuseColor.rgb = mix(vec3(pLuma), diffuseColor.rgb, 0.83);' : ''}
@@ -588,7 +588,7 @@ ${fragNormalOverride}`)
           diffuseColor.rgb *= dualStrandTint * mix(1.0, mix(1.0, 0.84, splitGroove), detailKeep);
           // Strong progressive XZ camera-distance grass-to-land blend (up to ~88-92% uBakedGround cohesion on far slopes):
           // Near camera: crisp individual 3D blades. Mid/far XZ: base, mid-blade & tips melt seamlessly into terrain albedo, shadows & AO.
-          float rootBlend = smoothstep(0.0, mix(0.32, 0.86, farLandBlend), vFolH);
+          float rootBlend = smoothstep(0.14, mix(0.42, 0.88, farLandBlend), vFolH);
           float tipSageMask = smoothstep(0.68, 0.99, vFolH) * (1.0 - farTuftLift);
           float midribBand = smoothstep(0.24, 0.76, 1.0 - abs(vFolU - 0.50) * 2.0);
           vec3 bladeCol = diffuseColor.rgb * mix(vec3(1.0), vec3(1.18, 1.12, 0.76) * (0.93 + 0.14 * midribBand), tipSageMask * 0.42 * cSh * mix(0.10, 1.0, detailKeep));
@@ -638,7 +638,7 @@ ${fragNormalOverride}`)
           float farSssKeep  = mix(0.08, 1.0, detailKeep);
           reflectedLight.directDiffuse += uSssCol * diffuseColor.rgb * (min(backL2 * ${petalShading ? '0.72, 0.52' : '0.36, 0.24'}) * tipTrans2 * farSssKeep + tipSheen2 * 0.85 * farSssKeep + ${petalShading ? '0.06' : '0.07 * smoothstep(0.0, 0.32, vFolH)'}) * uSssAmt * cSh2 * sunLitMask;
           ${petalShading ? '' : (isMobile ? `float coolBackSss = (blDot * blDot) * ${normalMode === 'vfold3d' ? '(0.24 + 0.36 * smoothstep(0.66, 0.98, vFolH))' : '0.24'} * vFolH * farSssKeep; reflectedLight.directDiffuse += vec3(0.76, 0.80, 0.36) * diffuseColor.rgb * coolBackSss * cSh2 * sunLitMask;` : `float coolBackSss = pow(clamp(dot(-fV2, uSunDir), 0.0, 1.0), 2.3) * ${normalMode === 'vfold3d' ? '(0.26 + 0.38 * smoothstep(0.66, 0.98, vFolH))' : '0.26'} * vFolH * farSssKeep; reflectedLight.directDiffuse += vec3(0.76, 0.80, 0.36) * diffuseColor.rgb * coolBackSss * cSh2 * sunLitMask;`)}
-          ${petalShading ? 'reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.95, 0.95, 0.90) * (0.05 + 0.08 * wrapL2) * cSh2 * sunLitMask;' : (normalMode === 'vfold3d' ? 'float rootLightB = smoothstep(0.0, 0.32, vFolH); float upperArc = smoothstep(0.36, 0.92, vFolH); float upperTip70 = smoothstep(0.70, 0.99, vFolH); float midribSheen = 0.78 + 0.22 * (1.0 - abs(vFolU - 0.50) * 2.0); vec3 rootSunLift = vec3(0.94, 0.95, 0.90) * 0.12; vec3 bladeSunLift = vec3(0.95, 0.96, 0.90) * (0.12 + (upperArc * 0.20 + upperTip70 * 0.24 * midribSheen) * farSpecKeep); reflectedLight.directDiffuse += diffuseColor.rgb * mix(rootSunLift, bladeSunLift, rootLightB) * cSh2 * sunLitMask;' : 'float farTuftZ = smoothstep(50.0, 68.0, -vFolWorldPos.z); float mgSunLift = smoothstep(4.0, 22.0, -vFolWorldPos.z) * 0.08; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.94, 0.95, 0.90) * (0.10 + mgSunLift + farTuftZ * 0.06 + tipTrans2 * mix(0.14, 0.06, farTuftZ)) * cSh2 * sunLitMask;')}
+          ${petalShading ? 'reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.95, 0.95, 0.90) * (0.05 + 0.08 * wrapL2) * cSh2 * sunLitMask;' : (normalMode === 'vfold3d' ? 'float rootLightB = smoothstep(0.14, 0.42, vFolH); float upperArc = smoothstep(0.36, 0.92, vFolH); float upperTip70 = smoothstep(0.70, 0.99, vFolH); float midribSheen = 0.78 + 0.22 * (1.0 - abs(vFolU - 0.50) * 2.0); vec3 rootSunLift = vec3(0.95, 1.00, 0.86) * 0.14; vec3 bladeSunLift = vec3(0.95, 0.96, 0.90) * (0.12 + (upperArc * 0.20 + upperTip70 * 0.24 * midribSheen) * farSpecKeep); reflectedLight.directDiffuse += diffuseColor.rgb * mix(rootSunLift, bladeSunLift, rootLightB) * cSh2 * sunLitMask;' : 'float farTuftZ = smoothstep(50.0, 68.0, -vFolWorldPos.z); float mgSunLift = smoothstep(4.0, 22.0, -vFolWorldPos.z) * 0.08; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.94, 0.95, 0.90) * (0.10 + mgSunLift + farTuftZ * 0.06 + tipTrans2 * mix(0.14, 0.06, farTuftZ)) * cSh2 * sunLitMask;')}
           ${isMobile && !petalShading ? '' : `${isLambertMobile ? 'reflectedLight.directDiffuse' : 'reflectedLight.directSpecular'} += vec3(0.84, 0.90, 0.84) * specSheen2 * farSpecKeep * ${normalMode === 'vfold3d' ? '(0.95 + 0.40 * smoothstep(0.68, 0.98, vFolH))' : 'uSssAmt'} * cSh2 * sunLitMask;
           ${petalShading ? '' : `reflectedLight.directDiffuse += vec3(0.72, 0.84, 0.74) * grazing2 * tipTrans2 * farSpecKeep * ${normalMode === 'vfold3d' ? '0.14' : '0.10'} * uSssAmt * cSh2 * sunLitMask;`}`}
 
@@ -835,15 +835,25 @@ function buildLongCurvy3DGrassGeo(opts = {}) {
 // =========================================================================
 // 9. 3D SMOOTH-NORMAL ROUNDED LAKELAND SLATE BOULDERS (ZERO FLAT FACETS!)
 // =========================================================================
-function buildShoreCobbleGeo() {
-  // Weld non-indexed IcosahedronGeometry(0.36, 1) into an indexed 42-vertex / 80-tri mesh
-  // so computeVertexNormals() averages smoothly across shared vertices with zero flat polygonal facets!
-  const raw = new THREE.IcosahedronGeometry(0.36, 1);
+function buildShoreCobbleGeo(isMobileDev = false) {
+  // Craggy, asymmetric angular Lake District granite/slate boulder:
+  // Multi-plane fracture cleavage flattening + ridged ledges + flat buried bottom seat (80 tris mobile / 320 tris desktop)
+  const raw = new THREE.IcosahedronGeometry(0.38, isMobileDev ? 1 : 2);
   const rawPos = raw.attributes.position;
   const vertMap = new Map();
   const positions = [];
   const uvs = [];
   const indices = [];
+
+  // 6 asymmetric geological cleavage planes (normal xyz, cut threshold) creating crisp faceted rock ledges
+  const planes = [
+    [ 0.72,  0.54,  0.43, 0.74],
+    [-0.68,  0.48,  0.55, 0.72],
+    [ 0.18,  0.86, -0.47, 0.76],
+    [-0.45,  0.22, -0.86, 0.74],
+    [ 0.82, -0.15, -0.55, 0.78],
+    [-0.84, -0.12,  0.52, 0.76],
+  ];
 
   for (let i = 0; i < rawPos.count; i++) {
     const vx = rawPos.getX(i), vy = rawPos.getY(i), vz = rawPos.getZ(i);
@@ -852,14 +862,34 @@ function buildShoreCobbleGeo() {
     if (idx === undefined) {
       idx = positions.length / 3;
       vertMap.set(key, idx);
-      // Crisp faceted Lake District mossy granite boulder contour (natural split planes, not smooth soap-bars)
-      const f1 = Math.sin(vx * 5.2 + vy * 4.1 - vz * 4.7);
-      const f2 = Math.cos(vx * 8.4 - vz * 7.3 + vy * 3.6);
-      const facet = 0.84 + 0.15 * Math.sign(f1) * Math.pow(Math.abs(f1), 0.72) + 0.10 * f2;
-      const flatBottom = vy < 0 ? 0.56 : 0.78;
-      positions.push(vx * facet * 1.24, vy * facet * flatBottom, vz * facet * 1.06);
-      const u = 0.5 + Math.atan2(vz, vx) / (Math.PI * 2.0);
-      const v = 0.5 + Math.asin(Math.max(-1, Math.min(1, vy / 0.36))) / Math.PI;
+      const len = Math.hypot(vx, vy, vz) || 1.0;
+      const nx = vx / len, ny = vy / len, nz = vz / len;
+
+      // Planar cleavage flattening
+      let rad = 1.0;
+      for (let p = 0; p < planes.length; p++) {
+        const d = nx * planes[p][0] + ny * planes[p][1] + nz * planes[p][2];
+        if (d > planes[p][3]) {
+          rad = Math.min(rad, planes[p][3] / d + 0.18 * (d - planes[p][3]));
+        }
+      }
+
+      // Multi-octave ridged angular granite strata
+      const r1 = 1.0 - Math.abs(Math.sin(nx * 3.8 + ny * 2.9 - nz * 3.4));
+      const r2 = 1.0 - Math.abs(Math.cos(nx * 7.1 - nz * 6.4 + ny * 4.2));
+      const ledge = 0.82 + 0.22 * r1 + 0.10 * r2;
+      const scaleR = rad * ledge;
+
+      let px = vx * scaleR * 1.34;
+      let py = vy * scaleR * (ny < 0 ? 0.50 : 0.78);
+      let pz = vz * scaleR * 1.08;
+      // Asymmetric shoulder skew + flat buried bottom seat
+      px += (ny > 0 ? ny * 0.055 : 0.0);
+      if (py < -0.15) py = -0.15 + (py + 0.15) * 0.22;
+
+      positions.push(px, py, pz);
+      const u = (0.5 + Math.atan2(nz, nx) / (Math.PI * 2.0)) * 2.2;
+      const v = (0.5 + Math.asin(Math.max(-1, Math.min(1, ny))) / Math.PI) * 2.2;
       uvs.push(u, v);
     }
     indices.push(idx);
@@ -1296,8 +1326,8 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     group.add(chunkInst);
   }
 
-  // --- C. CRISP FACETED LAKE DISTRICT MOSSY GRANITE BOULDERS (MOBILE LAMBERT + 1x WORLD-XZ NOISE) ---
-  const rockGeo = buildShoreCobbleGeo();
+  // --- C. WEATHERED LAKE DISTRICT MOSSY GRANITE & SLATE BOULDERS (REAL PBR + 4 ASYMMETRIC CLUSTERS) ---
+  const rockGeo = buildShoreCobbleGeo(isMobileDev);
   const rockMat = isMobileDev
     ? new THREE.MeshLambertMaterial({
         map: REAL_SCANS.pondBedDiff,
@@ -1305,11 +1335,11 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     : new THREE.MeshStandardMaterial({
         map: REAL_SCANS.pondBedDiff,
         normalMap: REAL_SCANS.pondBedNor,
-        normalScale: new THREE.Vector2(1.15, 1.15),
-        roughness: 0.84,
+        normalScale: new THREE.Vector2(1.45, 1.45),
+        roughness: 0.86,
         metalness: 0.0,
       });
-  rockMat.customProgramCacheKey = () => `meadow-shore-granite-v8-daytime-${isMobileDev ? 'm' : 'd'}`;
+  rockMat.customProgramCacheKey = () => `meadow-shore-granite-v9-p7-${isMobileDev ? 'm' : 'd'}`;
   rockMat.onBeforeCompile = (shader) => {
     shader.uniforms.uCloudTime = CLOUD_SHADOW_UNIFORMS.uTime;
     shader.uniforms.uCloudSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -1351,45 +1381,45 @@ export function createMeadowFoliage(sunDir, windUniforms) {
       .replace('#include <color_fragment>', /* glsl */ `
         #include <color_fragment>
         {
-          // Crisp faceted Lake District mossy granite stones with high-contrast micro-grain & tight bank contact AO
+          // Weathered Lake District mossy granite & slate boulders: real scanned micro-relief, deep crevice AO, wet 0.42x waterline, olive moss top
           vec3 rN = normalize(vRockWorldNorm);
           ${isMobileDev
-            ? `float gNoise = csNoise(vRockWorldPos.xz * 3.8 + vec2(1.7, -2.3));
-          float slateH = 1.0 - abs(gNoise * 2.0 - 1.0);
-          float microH = gNoise;`
+            ? `float gNoise = csNoise(vRockWorldPos.xz * 4.2 + vec2(vRockWorldPos.y * 5.0, -2.3));
+          float gFine  = csNoise(vRockWorldPos.xz * 12.5 - vec2(3.1, 1.7));
+          float slateH = (1.0 - abs(gNoise * 2.0 - 1.0)) * 0.64 + (1.0 - abs(gFine * 2.0 - 1.0)) * 0.36;
+          float microH = gFine;`
             : `float slateH = triplanarSlateHeight(vRockWorldPos, rN);
           float microH = csNoise(vRockWorldPos.xz * 19.0 + vec2(vRockWorldPos.y * 9.5, -2.4));`}
-          float creviceMask = smoothstep(0.46, 0.14, slateH);
-          float ridgeMask   = smoothstep(0.62, 0.90, slateH);
+          float creviceMask = smoothstep(0.50, 0.16, slateH);
+          float ridgeMask   = smoothstep(0.68, 0.94, slateH);
 
           float rockLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          // Natural warm sun-bleached limestone/granite boulders with crisp sunlit tops & cool shadow undersides
-          vec3 graniteCrevice = vec3(0.068, 0.072, 0.078);
-          vec3 graniteDark    = vec3(0.158, 0.160, 0.156);
-          vec3 graniteLight   = vec3(0.375, 0.356, 0.316);
-          float grain = clamp(rockLuma * 1.15 + slateH * 0.56 + (microH - 0.5) * ${isMobileDev ? '0.26' : '0.34'}, 0.0, 1.0);
-          vec3 slateCol = mix(graniteDark, graniteLight, smoothstep(0.10, 0.84, grain));
-          slateCol = mix(slateCol, graniteCrevice, creviceMask * 0.62);
-          // Natural warm limestone top facet highlight (anchored, not chalk-white)
-          float sunTopBleach = smoothstep(0.35, 0.85, rN.y);
-          slateCol = mix(slateCol, graniteLight * vec3(1.10, 1.07, 1.00), sunTopBleach * 0.24);
-          slateCol += vec3(0.048, 0.044, 0.036) * ridgeMask;
+          // Weathered mid-grey / warm-slate granite (linear ~0.18-0.22 light, never chalk-white!)
+          vec3 graniteCrevice = vec3(0.026, 0.029, 0.033);
+          vec3 graniteDark    = vec3(0.078, 0.082, 0.086);
+          vec3 graniteLight   = vec3(0.198, 0.190, 0.174);
+          float grain = clamp(rockLuma * 1.35 + slateH * 0.50 + (microH - 0.5) * 0.34, 0.0, 1.0);
+          vec3 slateCol = mix(graniteDark, graniteLight, smoothstep(0.14, 0.86, grain));
+          // Deep crevice AO along fracture lines
+          slateCol = mix(slateCol, graniteCrevice, creviceMask * 0.72);
+          // Subtle mineral edge highlight on sharp ridges (restrained, zero chalk)
+          slateCol += vec3(0.024, 0.022, 0.019) * ridgeMask;
 
-          // Grounded contact occlusion where the boulder seats into the bank (never black)
-          float bankContactAO = smoothstep(-0.22, 0.12, vRockLocalY);
-          slateCol *= mix(0.62, 1.0, bankContactAO);
+          // Grounded contact occlusion where the boulder seats into the mossy bank
+          float bankContactAO = smoothstep(-0.20, 0.14, vRockLocalY);
+          slateCol *= mix(0.54, 1.0, bankContactAO);
 
-          // Damp waterline collar (retains readable stone tone)
-          float wetBand = 1.0 - smoothstep(uWaterY - 0.04, uWaterY + 0.20, vRockWorldPos.y);
-          slateCol *= mix(1.0, 0.58, wetBand);
+          // Dark wet capillary waterline band (0.42x darker within 0.14m of WATER_LEVEL)
+          float wetBand = 1.0 - smoothstep(uWaterY - 0.04, uWaterY + 0.14, vRockWorldPos.y);
+          slateCol *= mix(1.0, 0.42, wetBand);
 
-          // Subtle natural olive-moss accents on upward-facing granite creases (keeps bright sun-bleached limestone visible!)
-          float mossPatch = smoothstep(0.42, 0.78, ${isMobileDev ? 'gNoise' : 'csNoise(vRockWorldPos.xz * 3.1 + vec2(1.7, -2.3)) * 0.68 + microH * 0.32'});
-          float upMoss = smoothstep(0.62, 0.86, rN.y) * smoothstep(uWaterY + 0.02, uWaterY + 0.18, vRockWorldPos.y) * mossPatch;
-          vec3 mossDark = vec3(0.048, 0.072, 0.026);
-          vec3 mossSun  = vec3(0.135, 0.168, 0.048);
+          // Natural olive-moss growth on upward-facing facets (rN.y > 0.55) above waterline
+          float mossPatch = smoothstep(0.32, 0.72, ${isMobileDev ? 'gNoise * 0.65 + gFine * 0.35' : 'csNoise(vRockWorldPos.xz * 3.1 + vec2(1.7, -2.3)) * 0.68 + microH * 0.32'});
+          float upMoss = smoothstep(0.55, 0.82, rN.y) * smoothstep(uWaterY + 0.03, uWaterY + 0.16, vRockWorldPos.y) * mossPatch;
+          vec3 mossDark = vec3(0.032, 0.056, 0.018);
+          vec3 mossSun  = vec3(0.098, 0.132, 0.034);
           vec3 mossCol  = mix(mossDark, mossSun, microH);
-          slateCol = mix(slateCol, mossCol, upMoss * 0.42);
+          slateCol = mix(slateCol, mossCol, upMoss * 0.68);
 
           float cSh = getVolumetricCloudShadow(vRockWorldPos);
           diffuseColor.rgb = slateCol * mix(vec3(0.84, 0.88, 0.94), vec3(1.0), cSh);
@@ -1414,49 +1444,51 @@ export function createMeadowFoliage(sunDir, windUniforms) {
             if (absDet > 1e-5) {
               vec3 surfGrad = sign(det) * (dHx * r1 + dHy * r2);
               float gradLen = length(surfGrad);
-              float maxGrad = absDet * 0.48;
+              float maxGrad = absDet * 0.52;
               if (gradLen > maxGrad) surfGrad *= maxGrad / max(gradLen, 1e-6);
-              normal = normalize(absDet * normal - surfGrad * (0.54 * bumpFade));
+              normal = normalize(absDet * normal - surfGrad * (0.62 * bumpFade));
             }
           }
         }
       `)
       .replace('#include <roughnessmap_fragment>', isMobileDev ? '#include <roughnessmap_fragment>' : /* glsl */ `
         #include <roughnessmap_fragment>
-        float wetBandR = 1.0 - smoothstep(uWaterY - 0.04, uWaterY + 0.22, vRockWorldPos.y);
-        float mossCapR = smoothstep(0.56, 0.80, normalize(vRockWorldNorm).y) * smoothstep(uWaterY + 0.02, uWaterY + 0.18, vRockWorldPos.y);
-        roughnessFactor = mix(mix(0.84, 0.42, wetBandR), 0.94, mossCapR * 0.74);
+        float wetBandR = 1.0 - smoothstep(uWaterY - 0.04, uWaterY + 0.16, vRockWorldPos.y);
+        float mossCapR = smoothstep(0.55, 0.80, normalize(vRockWorldNorm).y) * smoothstep(uWaterY + 0.03, uWaterY + 0.16, vRockWorldPos.y);
+        roughnessFactor = mix(mix(0.86, 0.34, wetBandR), 0.94, mossCapR * 0.78);
       `)
       .replace('#include <lights_fragment_end>', /* glsl */ `
         #include <lights_fragment_end>
         vec3 rockNEnd = normalize(vRockWorldNorm);
         float coolUnder = smoothstep(0.25, -0.55, rockNEnd.y);
-        reflectedLight.indirectDiffuse *= mix(vec3(1.16, 1.12, 1.02), vec3(0.92, 1.02, 1.16), coolUnder);
-        reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.10, 0.11, 0.13) * (0.35 + 0.65 * coolUnder);
+        reflectedLight.indirectDiffuse *= mix(vec3(0.96, 0.96, 0.94), vec3(0.84, 0.94, 1.08), coolUnder);
       `)
       .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
         ${isMobileDev ? 'if (uInReflPass < 0.5) { gl_FragColor.rgb = applyMobileFilmicGrade(gl_FragColor.rgb); }' : ''}
       `);
   };
   const rockSpots = [];
-  // Irregular natural Lakeland slate boulder pockets (asymmetric clump spacing with open mossy shoreline gaps, varied 0.45x-1.65x sizes)
-  const boulderClusterAngles = [-0.36, -0.04, 0.28, 0.64, 1.28, 3.46, 3.98, 4.28, 4.78, 5.26, 5.66];
-  for (let c = 0; c < boulderClusterAngles.length; c++) {
-    const baseAng = boulderClusterAngles[c];
-    const isFarCove = baseAng >= 4.20 && baseAng <= 5.32;
-    const rocksInCluster = isFarCove ? (c % 2 === 0 ? 11 : 8) : (8 + (c % 3));
-    const angSpread = isFarCove ? (0.11 + (c % 2) * 0.05) : 0.24;
+  // 4 natural asymmetric Lake District boulder outcrops with wide grassy/shingle gaps (zero pearl-necklace ring!)
+  const boulderClusters = [
+    { baseAng: 3.88, count: 11, spread: 0.22 }, // Far-left cove outcrop
+    { baseAng: 4.94, count: 12, spread: 0.24 }, // Far-center-right cove outcrop
+    { baseAng: 0.10, count: 11, spread: 0.25 }, // Right-side mossy bank pocket
+    { baseAng: 2.68, count:  9, spread: 0.20 }, // Near-left bank accent
+  ];
+  for (let c = 0; c < boulderClusters.length; c++) {
+    const { baseAng, count: rocksInCluster, spread: angSpread } = boulderClusters[c];
     for (let k = 0; k < rocksInCluster; k++) {
-      const ang = baseAng + (rng() - 0.5) * angSpread;
+      // Cluster core tighter around hero stones with a few outlying half-buried cobbles
+      const ang = baseAng + (rng() - 0.5) * angSpread * (k < 3 ? 0.55 : 1.0);
       let rEst = 10.5;
       for (let it = 0; it < 8; it++) {
         const tx = Math.cos(ang) * rEst;
         const tz = -3.0 + Math.sin(ang) * rEst * 0.65;
         rEst -= getPondSignedDistance(tx, tz) * 0.55;
       }
-      // Seat every shoreline boulder firmly into the rising grassy bank (pondSd in [0.12..0.48]) so zero water ever leaks behind any stone!
-      const isHeroRock = k === 0 || (isFarCove && k === 1 && rng() > 0.35);
-      const targetSd = isHeroRock ? (0.14 + rng() * 0.22) : (0.12 + rng() * 0.36);
+      // Seat every shoreline boulder firmly into the rising grassy bank (pondSd in [0.12..0.48]) so zero water leaks behind any stone!
+      const isHeroRock = k === 0 || (k === 1 && rng() > 0.30);
+      const targetSd = isHeroRock ? (0.14 + rng() * 0.18) : (0.12 + rng() * 0.36);
       let rRock = rEst + targetSd;
       for (let it = 0; it < 6; it++) {
         const tx = Math.cos(ang) * rRock;
@@ -1470,9 +1502,11 @@ export function createMeadowFoliage(sunDir, windUniforms) {
       const y = getTerrainHeight(x, z);
       if (y < WATER_LEVEL - 0.10 || y > WATER_LEVEL + 0.52) continue;
       const sizeScale = isHeroRock
-        ? (1.22 + rng() * 0.43)
-        : (0.45 + rng() * 0.55);
-      rockSpots.push({ x, y: y - 0.16, z, s: sizeScale });
+        ? (1.28 + rng() * 0.37)
+        : (0.45 + rng() * 0.65);
+      // Half-bury smaller cobbles naturally into the bank
+      const buryDepth = isHeroRock ? (0.14 + rng() * 0.06) : (0.16 + rng() * 0.12);
+      rockSpots.push({ x, y: y - buryDepth, z, s: sizeScale });
     }
   }
   const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockSpots.length);
@@ -1480,12 +1514,12 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   rockInst.receiveShadow = !isMobileDev;
   rockSpots.forEach((rk, i) => {
     dummy.position.set(rk.x, rk.y, rk.z);
-    dummy.rotation.set((rng() - 0.5) * 0.38, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.38);
-    dummy.scale.set(rk.s * (0.95 + rng() * 0.42), rk.s * (0.58 + rng() * 0.34), rk.s * (0.88 + rng() * 0.40));
+    dummy.rotation.set((rng() - 0.5) * 0.55, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.55);
+    dummy.scale.set(rk.s * (0.92 + rng() * 0.48), rk.s * (0.56 + rng() * 0.38), rk.s * (0.84 + rng() * 0.44));
     dummy.updateMatrix();
     rockInst.setMatrixAt(i, dummy.matrix);
-    const shade = 0.86 + rng() * 0.26;
-    tint.setRGB(shade * 1.02, shade * 1.00, shade * 0.92);
+    const shade = 0.78 + rng() * 0.32;
+    tint.setRGB(shade * 0.98, shade * 1.00, shade * 0.96);
     rockInst.setColorAt(i, tint);
   });
   rockInst.instanceMatrix.needsUpdate = true;
