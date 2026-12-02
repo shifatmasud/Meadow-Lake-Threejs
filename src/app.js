@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { WATER_LEVEL, SUN_DIRECTION, CLOUD_SHADOW_UNIFORMS, clamp, getPondSignedDistance, getTerrainHeight, applyScanAnisotropy } from './assets.js';
+import { WATER_LEVEL, SUN_DIRECTION, DEFAULT_DAYTIME_EXPOSURE, CLOUD_SHADOW_UNIFORMS, MOBILE_GRADE_UNIFORMS, BAKED_GROUND_UNIFORMS, BAKED_GROUND_BOUNDS, onTerrainTexturesReady, clamp, getPondSignedDistance, getTerrainHeight, applyScanAnisotropy } from './assets.js';
 import { createMeadowSkyDome, createMeadowTerrain, createMeadowPond } from './world.js';
 import { createMeadowTrees } from './trees.js';
 import { createMeadowFoliage } from './foliage.js';
@@ -134,7 +134,7 @@ function initMeadowLakeScene() {
   if (!root) return;
 
   const container = document.createElement('div');
-  container.style.cssText = 'width:100%;height:100%;position:relative;';
+  container.style.cssText = 'width:100%;height:100%;position:relative;overflow:hidden;';
   root.appendChild(container);
 
   const width = container.clientWidth || window.innerWidth || 1280;
@@ -146,24 +146,79 @@ function initMeadowLakeScene() {
   const getDpr = (w = container.clientWidth || window.innerWidth || 1280, h = container.clientHeight || window.innerHeight || 720) => {
     const raw = window.devicePixelRatio || 1;
     if (isMobileDev) {
-      return Math.min(raw, 0.85);
+      return Math.min(raw, 1.0);
     }
     return Math.min(raw, 1.2);
   };
   let curDpr = getDpr(width, height);
   renderer.setPixelRatio(curDpr);
   renderer.setSize(width, height);
+  const targetExp = DEFAULT_DAYTIME_EXPOSURE;
+  MOBILE_GRADE_UNIFORMS.uMobileExposure.value = targetExp;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = isMobileDev ? 1.44 : 1.04;
+  // Match Three.js internal ACESFilmicToneMapping (/ 0.6) so mobile built-in materials match desktop postMat targetExp 1:1
+  renderer.toneMappingExposure = isMobileDev ? (targetExp * 0.6) : 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = isMobileDev ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+  renderer.shadowMap.type = isMobileDev ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
+
+  // Startup-Baked 1024x1024 Ground Albedo + PCFSoft Tree Shadows + Contact AO RT (uBakedGround)
+  const bakedGroundRT = new THREE.WebGLRenderTarget(1024, 1024, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    type: THREE.HalfFloatType,
+    depthBuffer: true,
+    stencilBuffer: false,
+  });
+  bakedGroundRT.texture.wrapS = THREE.ClampToEdgeWrapping;
+  bakedGroundRT.texture.wrapT = THREE.ClampToEdgeWrapping;
+  const halfBG = BAKED_GROUND_BOUNDS.size * 0.5;
+  const bakeGroundCam = new THREE.OrthographicCamera(-halfBG, halfBG, halfBG, -halfBG, 1, 200);
+  bakeGroundCam.position.set(BAKED_GROUND_BOUNDS.centerX, 80, BAKED_GROUND_BOUNDS.centerZ);
+  bakeGroundCam.up.set(0, 0, -1);
+  bakeGroundCam.lookAt(BAKED_GROUND_BOUNDS.centerX, 0, BAKED_GROUND_BOUNDS.centerZ);
+  bakeGroundCam.updateMatrixWorld();
+
+  let bakedGroundCount = 0;
+  let pendingGroundBake = true;
+  function bakeGround() {
+    if (!terrain.bakeMesh) return;
+    const prevTarget = renderer.getRenderTarget();
+    const prevFog = scene.fog;
+    scene.fog = null;
+    sky.visible = false;
+    terrain.visible = false;
+    trees.group.visible = false;
+    foliage.group.visible = false;
+    water.mesh.visible = false;
+    terrain.bakeMesh.visible = true;
+
+    renderer.setRenderTarget(bakedGroundRT);
+    renderer.setScissorTest(false);
+    renderer.clear();
+    renderer.render(scene, bakeGroundCam);
+    renderer.setRenderTarget(prevTarget);
+
+    terrain.bakeMesh.visible = false;
+    sky.visible = true;
+    terrain.visible = true;
+    trees.group.visible = true;
+    foliage.group.visible = true;
+    water.mesh.visible = true;
+    scene.fog = prevFog;
+
+    BAKED_GROUND_UNIFORMS.uBakedGround.value = bakedGroundRT.texture;
+    BAKED_GROUND_UNIFORMS.uUseBakedGround.value = 1.0;
+    bakedGroundCount++;
+    pendingGroundBake = false;
+  }
+  onTerrainTexturesReady(() => { pendingGroundBake = true; });
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog('#b2d4ee', 115, 340);
+  scene.fog = new THREE.Fog('#b8d6dc', 92, 300);
 
   const getVistaFraming = (w, h) => {
     const isPortrait = (w / Math.max(1, h)) < 0.75;
@@ -186,17 +241,17 @@ function initMeadowLakeScene() {
   controls.maxDistance = 58;
   controls.update();
 
-  // Warm golden-afternoon key (#fff1d4) paired with cool open-sky shadow fill (#6b92c8) for luminous contrast
-  scene.add(new THREE.HemisphereLight('#6b92c8', '#687d3a', 1.88));
+  // Radiant cerulean summer sky dome + natural warm olive-meadow ground bounce + warm sunlit daytime sun
+  scene.add(new THREE.HemisphereLight('#78b4e6', '#566b32', 1.78));
 
-  const sunLight = new THREE.DirectionalLight('#fff1d4', 6.55);
+  const sunLight = new THREE.DirectionalLight('#fff4da', 5.65);
   sunLight.position.copy(SUN_DIRECTION).multiplyScalar(78);
   sunLight.target.position.set(0.0, 0.0, -6.0);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(isMobileDev ? 512 : 2048, isMobileDev ? 512 : 2048);
-  sunLight.shadow.radius = isMobileDev ? 1.5 : 2.6;
-  sunLight.shadow.bias = -0.00060;
-  sunLight.shadow.normalBias = isMobileDev ? 0.095 : 0.085;
+  sunLight.shadow.mapSize.set(isMobileDev ? 1024 : 2048, isMobileDev ? 1024 : 2048);
+  sunLight.shadow.radius = isMobileDev ? 2.2 : 2.6;
+  sunLight.shadow.bias = isMobileDev ? -0.00045 : -0.00050;
+  sunLight.shadow.normalBias = isMobileDev ? 0.055 : 0.055;
   // Wide desktop frustum; tighter mobile frustum focused on pond & mid-ground hillside for soft organic shadows
   Object.assign(
     sunLight.shadow.camera,
@@ -207,13 +262,15 @@ function initMeadowLakeScene() {
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const skyFill = new THREE.DirectionalLight('#6b92c8', 0.50);
+  const skyFill = new THREE.DirectionalLight('#8ac0ea', 0.56);
   skyFill.position.set(22, 20, -24);
   scene.add(skyFill);
 
   const sky = createMeadowSkyDome(SUN_DIRECTION);
   scene.add(sky);
-  scene.add(createMeadowTerrain(SUN_DIRECTION));
+  const terrain = createMeadowTerrain(SUN_DIRECTION);
+  scene.add(terrain);
+  if (terrain.bakeMesh) scene.add(terrain.bakeMesh);
 
   const trees = createMeadowTrees(SUN_DIRECTION);
   scene.add(trees.group);
@@ -245,8 +302,8 @@ function initMeadowLakeScene() {
       tDiffuse:     { value: postRT.texture },
       tDepth:       { value: isMobileDev ? null : postRT.depthTexture },
       uTexelSize:   { value: new THREE.Vector2(1.0 / rtW, 1.0 / rtH) },
-      uBloomWeight: { value: 0.16 },
-      uExposure:    { value: 1.58 },
+      uBloomWeight: { value: 0.10 },
+      uExposure:    { value: targetExp },
       uIsMobile:    { value: isMobileDev ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
@@ -354,29 +411,23 @@ function initMeadowLakeScene() {
         col = clamp(acesM2 * ((av * (av + 0.0245786) - 0.000090537) / (av * (0.983729 * av + 0.4329510) + 0.238081)), 0.0, 1.0);
         col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
 
-        // Real-photo Kodak 2383 / FX3 color grading: cool cyan-slate shadows, natural sage mids, warm cream highlights
+        // Natural photographic filmic daylight grade calibrated 1:1 with mobile & water2_desktop_hero.jpg
         float luma = dot(col, vec3(0.299, 0.587, 0.114));
-        vec3 shadowTint = vec3(0.93, 0.98, 1.05);
-        vec3 midTint    = vec3(1.00, 1.00, 0.98);
-        vec3 hiTint     = vec3(1.03, 1.00, 0.94);
-        vec3 grade = mix(shadowTint, midTint, smoothstep(0.06, 0.46, luma));
-        grade = mix(grade, hiTint, smoothstep(0.46, 0.88, luma));
+        vec3 grade = mix(vec3(0.93, 0.97, 1.04), vec3(1.01, 1.00, 0.97), smoothstep(0.06, 0.46, luma));
+        grade = mix(grade, vec3(1.02, 1.01, 0.98), smoothstep(0.46, 0.88, luma));
         col *= grade;
-        // Selective natural vibrance (+0.09) + ~9% green oversaturation restraint for crisp photographic harmony
         float maxC = max(col.r, max(col.g, col.b));
         float minC = min(col.r, min(col.g, col.b));
         float sat = (maxC - minC) / max(maxC, 0.001);
         float gLuma = dot(col, vec3(0.299, 0.587, 0.114));
-        float vibBoost = 0.09 * (1.0 - sat) * (1.0 - smoothstep(0.78, 0.98, gLuma));
+        float vibBoost = 0.07 * (1.0 - sat) * (1.0 - smoothstep(0.78, 0.98, gLuma));
         col = mix(vec3(gLuma), col, 1.0 + vibBoost);
-        // Filmic British Lake District olive-sage green restraint (~10% gentler electric-green saturation)
         float greenExcess = max(0.0, col.g - max(col.r, col.b));
-        float greenRoll = clamp(greenExcess * 0.72, 0.0, 0.24);
-        col = mix(col, vec3(gLuma) * vec3(1.02, 0.99, 0.96), greenRoll);
-        col.g -= greenExcess * 0.085;
-        // Luminous airy shadow toe lift + gentle S-curve preserving sunlit highlight headroom
-        col = mix(col + vec3(0.022, 0.027, 0.034), col, smoothstep(0.0, 0.34, gLuma));
-        col = mix(col, col * col * (3.0 - 2.0 * col), 0.05);
+        float greenRoll = clamp(greenExcess * 0.78, 0.0, 0.28);
+        col = mix(col, vec3(gLuma) * vec3(1.03, 0.99, 0.95), greenRoll);
+        col.g -= greenExcess * 0.090;
+        col = mix(col + vec3(0.024, 0.030, 0.032), col, smoothstep(0.0, 0.34, gLuma));
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.06);
         fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       }
     `,
@@ -401,7 +452,7 @@ function initMeadowLakeScene() {
   let scrubWindBoost = 0;
   let isDraggingOrbit = false, waterElapsed = 0, downX = 0, downY = 0;
 
-  let cachedRect = renderer.domElement.getBoundingClientRect();
+  let cachedRect = container.getBoundingClientRect();
   function intersectWater(clientX, clientY) {
     const rect = cachedRect;
     if (!rect.width || !rect.height) return null;
@@ -455,12 +506,12 @@ function initMeadowLakeScene() {
   const debugApi = {
     getTerrainHeight,
     triggerRippleNdc: (nx, ny) => {
-      cachedRect = renderer.domElement.getBoundingClientRect();
+      cachedRect = container.getBoundingClientRect();
       const rect = cachedRect;
       triggerClickRipple(rect.left + (nx * 0.5 + 0.5) * rect.width, rect.top + (-ny * 0.5 + 0.5) * rect.height);
     },
     scrubWakeNdc: (nx, ny) => {
-      cachedRect = renderer.domElement.getBoundingClientRect();
+      cachedRect = container.getBoundingClientRect();
       const rect = cachedRect;
       handleWakeTrail(rect.left + (nx * 0.5 + 0.5) * rect.width, rect.top + (-ny * 0.5 + 0.5) * rect.height, true);
     },
@@ -480,6 +531,10 @@ function initMeadowLakeScene() {
       canvasHeight: renderer.domElement.height,
       canvasPixels: renderer.domElement.width * renderer.domElement.height,
       simAwake: water.isSimAwake ? water.isSimAwake() : false,
+      skyBakeCount: sky.skyBakeCount || 0,
+      bakedGroundCount,
+      reflectionRenderCount: water.getReflectionRenderCount ? water.getReflectionRenderCount() : 0,
+      motionViewportScale: +motionScale.toFixed(3),
     }),
   };
   window.__meadow = debugApi;
@@ -487,7 +542,7 @@ function initMeadowLakeScene() {
 
   const domEl = renderer.domElement;
   domEl.addEventListener('pointerdown', (e) => {
-    cachedRect = renderer.domElement.getBoundingClientRect();
+    cachedRect = container.getBoundingClientRect();
     cameraGoal = null;
     isDraggingOrbit = true; downX = e.clientX; downY = e.clientY;
     const hit = intersectWater(e.clientX, e.clientY);
@@ -542,8 +597,8 @@ function initMeadowLakeScene() {
     <div class="hud-title">Camera Presets</div>
     <div class="preset-grid">${presetBtnsHtml}</div>
     <div class="slider-row">
-      <div class="slider-label"><span>Volumetric Clouds</span><span id="val-clouds">37%</span></div>
-      <input id="inp-clouds" type="range" min="0" max="1" step="0.02" value="0.37" />
+      <div class="slider-label"><span>Volumetric Clouds</span><span id="val-clouds">16%</span></div>
+      <input id="inp-clouds" type="range" min="0" max="1" step="0.02" value="0.16" />
     </div>
     <div class="slider-row">
       <div class="slider-label"><span>Meadow Breeze</span><span id="val-wind">0.14</span></div>
@@ -554,8 +609,8 @@ function initMeadowLakeScene() {
       <input id="inp-bow" type="range" min="0" max="1.4" step="0.05" value="1.0" />
     </div>
     <div class="slider-row">
-      <div class="slider-label"><span>Daylight Exposure</span><span id="val-exp">1.58</span></div>
-      <input id="inp-exp" type="range" min="0.90" max="1.85" step="0.02" value="1.58" />
+      <div class="slider-label"><span>Daylight Exposure</span><span id="val-exp">1.24</span></div>
+      <input id="inp-exp" type="range" min="0.80" max="1.85" step="0.02" value="1.24" />
     </div>
     <div class="badge-row"><span>Three.js 0.187.0 WebGL2</span><span>Meadow Lake Threejs</span></div>
   `;
@@ -592,6 +647,7 @@ function initMeadowLakeScene() {
     CLOUD_SHADOW_UNIFORMS.uSunDir.value.copy(newDir);
     if (sky.markDirty) sky.markDirty();
     renderer.shadowMap.needsUpdate = true;
+    pendingGroundBake = true;
   });
 
   panel.querySelectorAll('.preset-btn').forEach((btn) => {
@@ -633,22 +689,52 @@ function initMeadowLakeScene() {
   document.getElementById('inp-exp').addEventListener('input', (e) => {
     const v = parseFloat(e.target.value);
     if (postMat) postMat.uniforms.uExposure.value = v;
-    else renderer.toneMappingExposure = v;
+    else {
+      renderer.toneMappingExposure = v * 0.6;
+      MOBILE_GRADE_UNIFORMS.uMobileExposure.value = v;
+    }
     document.getElementById('val-exp').textContent = v.toFixed(2);
   });
+
+  let motionScale = 1.0;
+  let lastAppliedScale = 1.0;
+  let motionHoldTimer = 0.0;
+
+  function applyMobileMotionViewport(s) {
+    const clamped = Math.max(0.76, Math.min(1.0, s));
+    if (Math.abs(clamped - lastAppliedScale) < 0.004 && clamped < 0.999) return;
+    lastAppliedScale = clamped;
+    if (clamped >= 0.996) {
+      renderer.setViewport(0, 0, lastResizeW, lastResizeH);
+      renderer.setScissorTest(false);
+      domEl.style.transform = '';
+      domEl.style.transformOrigin = '';
+    } else {
+      const vw = Math.max(1, Math.round(lastResizeW * clamped));
+      const vh = Math.max(1, Math.round(lastResizeH * clamped));
+      renderer.setViewport(0, 0, vw, vh);
+      renderer.setScissor(0, 0, vw, vh);
+      renderer.setScissorTest(true);
+      domEl.style.transformOrigin = '0 100%';
+      domEl.style.transform = `scale(${(lastResizeW / vw).toFixed(4)}, ${(lastResizeH / vh).toFixed(4)})`;
+    }
+  }
 
   function renderWithPostFX() {
     if (isMobileDev) {
       renderer.setRenderTarget(null);
+      applyMobileMotionViewport(motionScale);
       renderer.render(scene, camera);
       lastMainCalls = renderer.info.render.calls;
       lastMainTris = renderer.info.render.triangles;
+      if (pendingGroundBake) bakeGround();
       return;
     }
     renderer.setRenderTarget(postRT);
     renderer.render(scene, camera);
     lastMainCalls = renderer.info.render.calls;
     lastMainTris = renderer.info.render.triangles;
+    if (pendingGroundBake) bakeGround();
     renderer.setRenderTarget(null);
     renderer.render(postScene, postCam);
   }
@@ -676,14 +762,14 @@ function initMeadowLakeScene() {
     if (isMobileDev && rawMs > 0.5) {
       govSumMs += rawMs;
       govSamples++;
-      if (govSamples >= 8) {
+      if (govSamples >= 4) {
         const avgMs = govSumMs / govSamples;
         govSumMs = 0;
         govSamples = 0;
-        const maxMobDpr = Math.min(window.devicePixelRatio || 1, 0.85);
-        if (avgMs > 17.5 && curDpr > 0.685) {
-          const step = avgMs > 30.0 ? 0.09 : 0.04;
-          curDpr = Math.max(0.68, +(curDpr - step).toFixed(2));
+        const maxMobDpr = Math.min(window.devicePixelRatio || 1, 1.0);
+        if (avgMs > 17.5 && curDpr > 0.905) {
+          const step = avgMs > 80.0 ? 0.12 : (avgMs > 30.0 ? 0.06 : 0.03);
+          curDpr = Math.max(0.90, +(curDpr - step).toFixed(2));
           renderer.setPixelRatio(curDpr);
           renderer.setSize(lastResizeW, lastResizeH, false);
           govFastFrames = 0;
@@ -715,6 +801,15 @@ function initMeadowLakeScene() {
     const skyRefreshed = sky.renderBake ? sky.renderBake(renderer) : false;
     trees.update(waterElapsed);
     if (!orbitLocked || cameraGoal) controls.update();
+    if (isMobileDev) {
+      const activelyOrbiting = (!orbitLocked && isDraggingOrbit) || !!cameraGoal;
+      if (activelyOrbiting) motionHoldTimer = 0.22;
+      else motionHoldTimer = Math.max(0.0, motionHoldTimer - dt);
+      const targetScale = motionHoldTimer > 0.0 ? 0.76 : 1.0;
+      const rate = targetScale < motionScale ? 12.0 : 8.0;
+      motionScale += (targetScale - motionScale) * Math.min(1.0, dt * rate);
+      if (Math.abs(motionScale - targetScale) < 0.005) motionScale = targetScale;
+    }
     water.mesh.update(renderer, scene, camera, dt, skyRefreshed);
     renderWithPostFX();
   };
@@ -736,7 +831,7 @@ function initMeadowLakeScene() {
       postRT.setSize(nW, nH);
       postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
     }
-    cachedRect = renderer.domElement.getBoundingClientRect();
+    cachedRect = container.getBoundingClientRect();
   });
 }
 

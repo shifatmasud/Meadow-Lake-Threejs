@@ -8,10 +8,12 @@ const SUN_DIRECTION = new THREE.Vector3(-0.74, 0.34, 0.58).normalize();
 const WATER_LEVEL = 0.0;
 
 // Shared live uniforms for real-time drifting volumetric cloud shadows across land & flora
+export const DEFAULT_DAYTIME_EXPOSURE = 1.32;
+
 export const CLOUD_SHADOW_UNIFORMS = {
   uTime: { value: 0.0 },
   uSunDir: { value: SUN_DIRECTION.clone() },
-  uCloudCover: { value: 0.37 },
+  uCloudCover: { value: 0.16 },
 };
 
 export const CLOUD_SHADOW_GLSL = /* glsl */ `
@@ -39,39 +41,151 @@ export const CLOUD_SHADOW_GLSL = /* glsl */ `
     float w1 = csNoise(cloudProj * 0.022);
     float w2 = csNoise(cloudProj * 0.052 + vec2(4.2, -2.9));
     float cov = w1 * 0.68 + w2 * 0.32;
-    float thresh = mix(0.76, 0.38, clamp(uCloudCover, 0.0, 1.0));
-    float shadowMask = smoothstep(thresh, thresh + 0.26, cov) * smoothstep(0.08, 0.32, uCloudCover);
-    return 1.0 - shadowMask * 0.22;
+    float thresh = mix(0.80, 0.42, clamp(uCloudCover, 0.0, 1.0));
+    float shadowMask = smoothstep(thresh, thresh + 0.24, cov) * smoothstep(0.06, 0.28, uCloudCover);
+    return 1.0 - shadowMask * 0.18;
+  }
+`;
+
+export const CLOUD_SHADOW_GLSL_MOBILE = /* glsl */ `
+  uniform float uCloudTime;
+  uniform vec3 uCloudSunDir;
+  uniform float uCloudCover;
+
+  float csHash(vec2 p) {
+    vec3 a = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    a += dot(a, a.yzx + 33.33);
+    return fract((a.x + a.y) * a.z);
+  }
+  float csNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(csHash(i), csHash(i + vec2(1.0, 0.0)), u.x),
+      mix(csHash(i + vec2(0.0, 1.0)), csHash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+  float getVolumetricCloudShadow(vec3 worldPos) {
+    float sunY = max(uCloudSunDir.y, 0.16);
+    vec2 cloudProj = worldPos.xz + (uCloudSunDir.xz / sunY) * 28.0 + vec2(uCloudTime * 0.52, uCloudTime * 0.22);
+    float cov = csNoise(cloudProj * 0.022);
+    float thresh = mix(0.80, 0.42, clamp(uCloudCover, 0.0, 1.0));
+    float shadowMask = smoothstep(thresh, thresh + 0.24, cov) * smoothstep(0.06, 0.28, uCloudCover);
+    return 1.0 - shadowMask * 0.18;
   }
 `;
 
 
-// Shared live uniform to skip post-sRGB mobile grade during linear HDR planar reflection passes
+// Shared live uniforms for mobile reflection skip & 1:1 unified mobile exposure across built-in + custom shaders
 export const MOBILE_GRADE_UNIFORMS = {
   uInReflPass: { value: 0.0 },
+  uMobileExposure: { value: DEFAULT_DAYTIME_EXPOSURE },
 };
 
-// Exact post-sRGB Kodak 2383 + Lake District green oversaturation restraint matching desktop postMat (0 extra passes)
+// Shared live uniforms for startup-baked 1024x1024 ground albedo + PCFSoft tree shadows + contact AO RT
+export const BAKED_GROUND_BOUNDS = {
+  minX: -64.0,
+  maxX: 64.0,
+  minZ: -92.0,
+  maxZ: 36.0,
+  size: 128.0,
+  centerX: 0.0,
+  centerZ: -28.0,
+};
+
+export const BAKED_GROUND_UNIFORMS = {
+  uBakedGround: { value: null },
+  uUseBakedGround: { value: 0.0 },
+};
+
+// Track when terrain Poly Haven diffuse scans finish loading so bakedGroundRT re-bakes once cleanly
+const _terrainTexListeners = [];
+let _terrainTexLoadedCount = 0;
+export function onTerrainTexturesReady(cb) {
+  if (_terrainTexLoadedCount >= 3) { cb(); return; }
+  _terrainTexListeners.push(cb);
+}
+function _notifyTerrainTexLoaded() {
+  _terrainTexLoadedCount++;
+  if (_terrainTexLoadedCount === 3) {
+    for (const cb of _terrainTexListeners) cb();
+    _terrainTexListeners.length = 0;
+  }
+}
+
+// Unified vibrant natural daytime Kodak/cinema filmic grade (matched 1:1 with desktop postMat, 0 extra passes)
+// Clean luminous highlights with soft roll-off, rich natural greens (zero acid-lime clipping), cool sky-filled shadows
 export const MOBILE_FILMIC_GRADE_GLSL = /* glsl */ `
   vec3 applyMobileFilmicGrade(vec3 col) {
     col = clamp(col, 0.0, 1.0);
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
-    vec3 grade = mix(vec3(0.93, 0.98, 1.05), vec3(1.00, 1.00, 0.98), smoothstep(0.06, 0.46, luma));
-    grade = mix(grade, vec3(1.03, 1.00, 0.94), smoothstep(0.46, 0.88, luma));
+    // Natural photographic filmic daylight grade calibrated to water2_desktop_hero.jpg:
+    // Lifted cool-neutral shadows -> warm sunlit natural midtones -> clean luminous highlights
+    vec3 grade = mix(vec3(0.93, 0.97, 1.04), vec3(1.01, 1.00, 0.97), smoothstep(0.06, 0.46, luma));
+    grade = mix(grade, vec3(1.02, 1.01, 0.98), smoothstep(0.46, 0.88, luma));
     col *= grade;
-    float maxC = max(col.r, max(col.g, col.b));
-    float minC = min(col.r, min(col.g, col.b));
-    float sat = (maxC - minC) / max(maxC, 0.001);
     float gLuma = dot(col, vec3(0.299, 0.587, 0.114));
-    float vibBoost = 0.09 * (1.0 - sat) * (1.0 - smoothstep(0.78, 0.98, gLuma));
-    col = mix(vec3(gLuma), col, 1.0 + vibBoost);
+    col = mix(vec3(gLuma), col, 1.04);
+    // Photographic green-channel roll-off: eliminates neon/kelly-emerald spikes into natural warm olive-meadow greens
     float greenExcess = max(0.0, col.g - max(col.r, col.b));
-    float greenRoll = clamp(greenExcess * 0.72, 0.0, 0.24);
-    col = mix(col, vec3(gLuma) * vec3(1.02, 0.99, 0.96), greenRoll);
-    col.g -= greenExcess * 0.085;
-    col = mix(col + vec3(0.022, 0.027, 0.034), col, smoothstep(0.0, 0.34, gLuma));
-    col = mix(col, col * col * (3.0 - 2.0 * col), 0.05);
+    float greenRoll = clamp(greenExcess * 0.78, 0.0, 0.28);
+    col = mix(col, vec3(gLuma) * vec3(1.03, 0.99, 0.95), greenRoll);
+    col.g -= greenExcess * 0.090;
+    // Soft lifted shadow toe (never crushed black) + gentle photographic S-curve
+    col = mix(col + vec3(0.024, 0.030, 0.032), col, smoothstep(0.0, 0.34, gLuma));
+    col = mix(col, col * col * (3.0 - 2.0 * col), 0.06);
     return clamp(col, 0.0, 1.0);
+  }
+`;
+
+export const SHARED_TURF_ALBEDO_GLSL = /* glsl */ `
+  float stHash(vec2 p) {
+    vec3 a = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    a += dot(a, a.yzx + 33.33);
+    return fract((a.x + a.y) * a.z);
+  }
+  float stNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(stHash(i), stHash(i + vec2(1.0, 0.0)), u.x),
+      mix(stHash(i + vec2(0.0, 1.0)), stHash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+  vec3 evalSharedMeadowLandAlbedo(vec3 wp, float camDist, float waterY, float cloudSh) {
+    // Shared 8m-25m FBM meadow variation (exact same formula on terrain AND grass root h=0!)
+    vec2 mWarp = vec2(
+      stNoise(wp.xz * 0.042 + vec2(2.1, 7.4)) - 0.5,
+      stNoise(wp.xz * 0.042 + vec2(6.3, 1.9)) - 0.5
+    );
+    float m25 = stNoise(wp.xz * 0.042 + mWarp * 1.35);
+    float m8  = stNoise(wp.xz * 0.125 - mWarp * 0.75 + vec2(-2.4, 3.8));
+    float mField = m25 * 0.62 + m8 * 0.38;
+
+    // Natural photographic summertime olive-meadow turf spectrum matched to water2_desktop_hero.jpg (1:1 with grass root h=0!)
+    // Lifted cool-pine shadows (#1d3424-#28402d) -> natural meadow olive (#49682a-#577733) -> sunlit warm yellow-olive (#7b9442-#92aa4e)
+    vec3 deepPine  = vec3(0.030, 0.058, 0.026);
+    vec3 midMeadow = vec3(0.104, 0.156, 0.034);
+    vec3 sunMeadow = vec3(0.205, 0.252, 0.050);
+
+    float cloverHollow = 1.0 - smoothstep(0.18, 0.48, mField);
+    float sunlitSward  = smoothstep(0.52, 0.84, mField);
+    vec3 baseCol = mix(midMeadow, deepPine, cloverHollow * 0.54);
+    baseCol = mix(baseCol, sunMeadow, sunlitSward * 0.58);
+
+    // Distant hills soften gently into ref_daytime_target.jpg cool misty blue-green (#79a5a8 -> #b3cbb8)
+    float farHillT = smoothstep(12.0, 38.0, -wp.z);
+    baseCol = mix(baseCol, baseCol * vec3(0.86, 1.02, 1.14), farHillT * 0.36);
+
+    // Shared wet-bank darkening right near the tarn waterline (0.00..0.28m)
+    float wetBank = (1.0 - smoothstep(waterY, waterY + 0.28, wp.y)) * smoothstep(waterY - 0.10, waterY + 0.02, wp.y);
+    baseCol *= mix(1.0, 0.54, wetBank * 0.84);
+
+    // Shared volumetric cloud shadow modulation (cool blue-teal-pine daytime shadow weight)
+    baseCol *= mix(vec3(0.68, 0.84, 0.96), vec3(1.0), cloudSh);
+    return baseCol;
   }
 `;
 
@@ -135,7 +249,7 @@ const _IS_MOBILE_ASSET = typeof navigator !== 'undefined' && (
   || (typeof window !== 'undefined' && Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520)
 );
 
-export function loadRealScanTex(url, isColor = true, repX = 1, repY = 1) {
+export function loadRealScanTex(url, isColor = true, repX = 1, repY = 1, onReady = null) {
   const tex = _texLoader.load(url, (loaded) => {
     // Downscale 1K PBR scans to 512x512 on mobile (-75% texture RAM & VRAM, desktop 1K untouched)
     const img = loaded.image;
@@ -150,15 +264,22 @@ export function loadRealScanTex(url, isColor = true, repX = 1, repY = 1) {
             c.width = 0; c.height = 0;
             loaded.image = bmp;
             loaded.needsUpdate = true;
+            if (onReady) onReady();
           }).catch(() => {
             loaded.image = c;
             loaded.needsUpdate = true;
+            if (onReady) onReady();
           });
         } else {
           loaded.image = c;
           loaded.needsUpdate = true;
+          if (onReady) onReady();
         }
+      } else if (onReady) {
+        onReady();
       }
+    } else if (onReady) {
+      onReady();
     }
   });
   tex.wrapS = THREE.RepeatWrapping;
@@ -170,13 +291,13 @@ export function loadRealScanTex(url, isColor = true, repX = 1, repY = 1) {
 }
 
 export const REAL_SCANS = {
-  meadowGrassDiff: loadRealScanTex(REAL_SCAN_URIS.meadowGrassDiff, true, 1, 1),
+  meadowGrassDiff: loadRealScanTex(REAL_SCAN_URIS.meadowGrassDiff, true, 1, 1, _notifyTerrainTexLoaded),
   meadowGrassNor:  loadRealScanTex(REAL_SCAN_URIS.meadowGrassNor, false, 1, 1),
   hillGrassDiff:   loadRealScanTex(REAL_SCAN_URIS.hillGrassDiff, true, 1, 1),
   hillGrassNor:    loadRealScanTex(REAL_SCAN_URIS.hillGrassNor, false, 1, 1),
-  shoreSandDiff:   loadRealScanTex(REAL_SCAN_URIS.shoreSandDiff, true, 1, 1),
+  shoreSandDiff:   loadRealScanTex(REAL_SCAN_URIS.shoreSandDiff, true, 1, 1, _notifyTerrainTexLoaded),
   shoreSandNor:    loadRealScanTex(REAL_SCAN_URIS.shoreSandNor, false, 1, 1),
-  pondBedDiff:     loadRealScanTex(REAL_SCAN_URIS.pondBedDiff, true, 1, 1),
+  pondBedDiff:     loadRealScanTex(REAL_SCAN_URIS.pondBedDiff, true, 1, 1, _notifyTerrainTexLoaded),
   pondBedNor:      loadRealScanTex(REAL_SCAN_URIS.pondBedNor, false, 1, 1),
   barkDiff:        loadRealScanTex(REAL_SCAN_URIS.barkDiff, true, 1, 1),
   barkNor:         loadRealScanTex(REAL_SCAN_URIS.barkNor, false, 1, 1),

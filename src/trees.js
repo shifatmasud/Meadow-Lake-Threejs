@@ -6,6 +6,7 @@ import {
   MEADOW_TREE_SPECS,
   CLOUD_SHADOW_UNIFORMS,
   CLOUD_SHADOW_GLSL,
+  CLOUD_SHADOW_GLSL_MOBILE,
   MOBILE_GRADE_UNIFORMS,
   MOBILE_FILMIC_GRADE_GLSL,
 } from './assets.js';
@@ -32,7 +33,7 @@ function createMeadowCanopyTexture(isMobile = false) {
   for (let t = 0; t < 16; t++) {
     const ang = (t / 16) * Math.PI * 2 + (rng() - 0.5) * 0.38;
     const len = 170 + rng() * 240;
-    ctx.strokeStyle = '#5a4e40';
+    ctx.strokeStyle = '#4e443b';
     ctx.lineWidth = 3.8 - (t % 3) * 0.7;
     const mx = half + Math.cos(ang + 0.22) * len * 0.50;
     const my = half + Math.sin(ang + 0.22) * len * 0.50;
@@ -73,19 +74,21 @@ function createMeadowCanopyTexture(isMobile = false) {
       const rot = la + (rng() - 0.5) * 0.90;
 
       const outT = Math.min(1.0, Math.hypot(cx - half, cy - half) / 440);
-      // Warm natural English oak olive-emerald palette (#3d5a28 -> #5e7a30 -> sunlit olive-chartreuse rims)
-      const R = Math.round(62 + outT * 54 + (rng() - 0.5) * 16);
-      const G = Math.round(92 + outT * 56 + (rng() - 0.5) * 16);
-      const B = Math.round(34 + outT * 16 + (rng() - 0.5) * 10);
+      const outCurve = outT * outT;
+      // Natural photographic olive-green oak foliage matched to water2_desktop_hero.jpg:
+      // Lifted cool-olive interior (#2a3e1e) -> natural olive oak midtone (#4c662a) -> warm golden-olive crown highlights (#7e9442)
+      const R = Math.round(42 + outT * 36 + outCurve * 48 + (rng() - 0.5) * 10);
+      const G = Math.round(62 + outT * 42 + outCurve * 44 + (rng() - 0.5) * 11);
+      const B = Math.round(30 + outT * 14 + outCurve * 22 + (rng() - 0.5) * 6);
 
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(rot);
 
       const grad = ctx.createLinearGradient(-leafLen * 0.45, 0, leafLen * 0.58, 0);
-      grad.addColorStop(0, `rgb(${Math.max(28, R - 20)}, ${Math.max(44, G - 22)}, ${Math.max(20, B - 10)})`);
+      grad.addColorStop(0, `rgb(${Math.max(30, R - 10)}, ${Math.max(46, G - 14)}, ${Math.max(22, B - 6)})`);
       grad.addColorStop(0.52, `rgb(${R}, ${G}, ${B})`);
-      grad.addColorStop(1, `rgb(${Math.min(218, R + 32)}, ${Math.min(228, G + 32)}, ${Math.min(140, B + 18)})`);
+      grad.addColorStop(1, `rgb(${Math.min(156, R + 22)}, ${Math.min(172, G + 20)}, ${Math.min(86, B + 14)})`);
 
       ctx.fillStyle = grad;
       ctx.beginPath();
@@ -131,14 +134,14 @@ function createMeadowCanopyTexture(isMobile = false) {
   for (let i = 0; i < d.length; i += 4) {
     const a = d[i + 3];
     if (a === 0) {
-      d[i] = 43;
-      d[i + 1] = 68;
-      d[i + 2] = 28;
+      d[i] = 42;
+      d[i + 1] = 62;
+      d[i + 2] = 30;
     } else if (a < 180) {
       const k = a / 180;
-      d[i] = Math.round(43 + (d[i] - 43) * k);
-      d[i + 1] = Math.round(68 + (d[i + 1] - 68) * k);
-      d[i + 2] = Math.round(28 + (d[i + 2] - 28) * k);
+      d[i] = Math.round(42 + (d[i] - 42) * k);
+      d[i + 1] = Math.round(62 + (d[i + 1] - 62) * k);
+      d[i + 2] = Math.round(30 + (d[i + 2] - 30) * k);
     }
   }
   c.width = 0; c.height = 0;
@@ -158,66 +161,30 @@ function createMeadowCanopyTexture(isMobile = false) {
 // 2. LAYERED TUFTED OAK FOLIAGE PLATE GEOMETRY (NO SOLID BROCCOLI SPHERES!)
 // =========================================================================
 function build3DLeafClusterGeo() {
-  const positions = [], normals = [], uvs = [], indices = [];
-  const rng = createRng(44113);
-  const cardCount = 6;
-  const golden = 2.39996323;
-
-  for (let i = 0; i < cardCount; i++) {
-    const t = i / (cardCount - 1);
-    const phi = Math.acos(1.0 - 1.55 * t);
-    const theta = i * golden + (rng() - 0.5) * 0.55;
-    const rad = 0.16 + rng() * 0.40;
-    // Cohesive billowing 3D Quercus robur oak crown sub-clusters (tight overhang, zero poking wedges!)
-    const cx = Math.sin(phi) * Math.cos(theta) * rad * 1.16;
-    const cy = Math.cos(phi) * rad * 0.96;
-    const cz = Math.sin(phi) * Math.sin(theta) * rad * 1.16;
-
-    const cardScale = 1.18 + rng() * 0.26;
-    // Softly nested 3D dome orientation so outer leaf plates tuck cleanly into crown silhouette
-    const domeTilt = 0.56 + (rng() - 0.5) * 0.34;
-    const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), theta + (rng() - 0.5) * 0.52);
-    const qDome = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(-Math.sin(theta), 0, Math.cos(theta)), domeTilt);
-    const qJitter = new THREE.Quaternion().setFromEuler(new THREE.Euler((rng() - 0.5) * 0.20, 0, (rng() - 0.5) * 0.20));
-    const q = qDome.multiply(qJitter).multiply(qYaw);
-
-    // Gently arched horizontal-domed foliage plate in XZ (drapes softly downward at edges like real oak boughs)
-    const pts = [
-      [-1, -0.12, -1], [0, -0.02, -1], [1, -0.12, -1],
-      [-1, -0.02,  0], [0,  0.18,  0], [1, -0.02,  0],
-      [-1, -0.12,  1], [0, -0.02,  1], [1, -0.12,  1],
-    ];
-    const base = positions.length / 3;
-    const v = new THREE.Vector3();
-    const leafN = new THREE.Vector3();
-    const sphereN = new THREE.Vector3();
-    const n = new THREE.Vector3();
-    for (let k = 0; k < 9; k++) {
-      const px = pts[k][0] * 0.5 * cardScale;
-      const py = pts[k][1] * 0.5 * cardScale;
-      const pz = pts[k][2] * 0.5 * cardScale;
-      v.set(px, py, pz).applyQuaternion(q);
-      positions.push(cx + v.x, cy + v.y, cz + v.z);
-      // Blend per-card arched leaf normal with outward canopy sphere normal (50/50) to kill puffball look
-      leafN.set(pts[k][0] * 0.34, 1.0, pts[k][2] * 0.34).normalize().applyQuaternion(q);
-      sphereN.set(cx + v.x, cy + v.y + 0.48, cz + v.z).normalize();
-      n.copy(leafN).lerp(sphereN, 0.50).normalize();
-      normals.push(n.x, n.y, n.z);
-      uvs.push((pts[k][0] + 1) * 0.5, (pts[k][2] + 1) * 0.5);
-    }
-    const quads = [
-      [0, 1, 4, 3], [1, 2, 5, 4],
-      [3, 4, 7, 6], [4, 5, 8, 7],
-    ];
-    for (const [a, b, c, d] of quads) {
-      indices.push(base + a, base + b, base + c, base + a, base + c, base + d);
-    }
-  }
-
+  const half = 0.84;
+  const positions = new Float32Array([
+    -half, -half, 0,
+     half, -half, 0,
+     half,  half, 0,
+    -half,  half, 0,
+  ]);
+  const normals = new Float32Array([
+    0, 0, 1,
+    0, 0, 1,
+    0, 0, 1,
+    0, 0, 1,
+  ]);
+  const uvs = new Float32Array([
+    0, 0,
+    1, 0,
+    1, 1,
+    0, 1,
+  ]);
+  const indices = [0, 1, 2, 0, 2, 3];
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   return geo;
 }
@@ -611,18 +578,23 @@ export function createMeadowTrees(sunDir) {
   trunkGeo.setIndex(tIdx);
   trunkGeo.computeVertexNormals();
 
-  // Real-data weathered Lake District grey-brown English oak bark (#cfc6b8) with crisp vertical fissure relief
-  const barkMat = new THREE.MeshStandardMaterial({
-    map: REAL_SCANS.barkDiff,
-    normalMap: REAL_SCANS.barkNor,
-    roughnessMap: REAL_SCANS.barkRough,
-    normalScale: new THREE.Vector2(2.35, 2.35),
-    color: new THREE.Color('#cfc6b8'),
-    roughness: 1.0,
-    metalness: 0.0,
-  });
+  // Real-data weathered warm grey-brown English oak bark with crisp 3D cylindrical curvature & furrowed relief
+  const barkMat = isMobileTree
+    ? new THREE.MeshLambertMaterial({
+        map: REAL_SCANS.barkDiff,
+        color: new THREE.Color('#dfd4c6'),
+      })
+    : new THREE.MeshStandardMaterial({
+        map: REAL_SCANS.barkDiff,
+        normalMap: REAL_SCANS.barkNor,
+        roughnessMap: REAL_SCANS.barkRough,
+        normalScale: new THREE.Vector2(2.25, 2.25),
+        color: new THREE.Color('#dfd4c6'),
+        roughness: 1.0,
+        metalness: 0.0,
+      });
   const hazeColor = new THREE.Color('#b8d8f0');
-  barkMat.customProgramCacheKey = () => `meadow-bark-oak-v16-${isMobileTree ? 'm' : 'd'}`;
+  barkMat.customProgramCacheKey = () => `meadow-bark-oak-v20-daytime-${isMobileTree ? 'm' : 'd'}`;
   barkMat.onBeforeCompile = (shader) => {
     shader.uniforms.uHazeColor = { value: hazeColor };
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -634,52 +606,50 @@ export function createMeadowTrees(sunDir) {
       .replace('#include <common>', '#include <common>\nattribute float aLocalY;\nvarying vec3 vBarkWorldPos;\nvarying vec3 vBarkWorldNorm;\nvarying float vBarkLocalY;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvBarkWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvBarkWorldNorm = normalize(mat3(modelMatrix) * objectNormal);\nvBarkLocalY = aLocalY;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 uHazeColor;\nuniform vec3 uSunDir;\nuniform float uInReflPass;\nvarying vec3 vBarkWorldPos;\nvarying vec3 vBarkWorldNorm;\nvarying float vBarkLocalY;\n${CLOUD_SHADOW_GLSL}\n${isMobileTree ? MOBILE_FILMIC_GRADE_GLSL : ''}`)
-      .replace('#include <roughnessmap_fragment>', /* glsl */ `
+      .replace('#include <common>', `#include <common>\nuniform vec3 uHazeColor;\nuniform vec3 uSunDir;\nuniform float uInReflPass;\nvarying vec3 vBarkWorldPos;\nvarying vec3 vBarkWorldNorm;\nvarying float vBarkLocalY;\n${isMobileTree ? CLOUD_SHADOW_GLSL_MOBILE : CLOUD_SHADOW_GLSL}\n${isMobileTree ? MOBILE_FILMIC_GRADE_GLSL : ''}`)
+      .replace('#include <roughnessmap_fragment>', isMobileTree ? '#include <roughnessmap_fragment>' : /* glsl */ `
         #include <roughnessmap_fragment>
         float sunFaceBarkR = clamp(dot(normalize(vBarkWorldNorm), normalize(uSunDir)), 0.0, 1.0);
-        roughnessFactor = clamp(roughnessFactor * mix(0.96, 0.84, sunFaceBarkR), 0.62, 1.0);
+        roughnessFactor = clamp(mix(0.96, 0.80, sunFaceBarkR) * mix(0.90, 1.05, roughnessFactor), 0.80, 0.96);
       `)
       .replace('#include <emissivemap_fragment>', /* glsl */ `
         #include <emissivemap_fragment>
         float cSh = getVolumetricCloudShadow(vBarkWorldPos);
         vec3 bN = normalize(vBarkWorldNorm);
+        vec3 bV = normalize(cameraPosition - vBarkWorldPos);
         vec3 sunD = normalize(uSunDir);
 
-        // Ground-anchored dark mossy/AO root collar (0.0-0.75m strong root contact AO + 0.95m moss fade)
+        // Ground-anchored dark mossy/AO root collar (0.0-0.75m strong root contact AO + soft mossy base tint)
         float baseRootAO = smoothstep(0.0, 0.75, vBarkLocalY);
         float rootCollar = smoothstep(0.0, 0.95, vBarkLocalY);
         float mossNoise = csNoise(vBarkWorldPos.xz * 1.8 + vec2(0.0, vBarkLocalY * 1.6));
-        float upMoss = smoothstep(0.42, 0.84, bN.y) * smoothstep(0.38, 0.78, mossNoise) * 0.28;
-        float mossMask = clamp((1.0 - rootCollar) * (0.56 + 0.44 * smoothstep(0.28, 0.72, mossNoise)) + upMoss, 0.0, 1.0);
-        // Ultra-subtle restrained oak lichen (<= 0.12 intensity, suppressed on branch fork collars to prevent pale grey blotches)
-        float lichenN1 = csNoise(vBarkWorldPos.xz * 1.45 + vec2(vBarkLocalY * 0.75, -vBarkLocalY * 0.52));
-        float lichenN2 = csNoise(vBarkWorldPos.xz * 4.20 + vec2(-vBarkLocalY * 1.8, vBarkLocalY * 1.4));
-        float northFace = smoothstep(-0.10, 0.65, -bN.z) * (1.0 - smoothstep(0.38, 0.78, bN.y));
-        float lichenMask = smoothstep(0.58, 0.88, lichenN1 * 0.65 + lichenN2 * 0.35) * smoothstep(0.45, 1.8, vBarkLocalY) * northFace;
+        float upMoss = smoothstep(0.42, 0.84, bN.y) * smoothstep(0.38, 0.78, mossNoise) * 0.26;
+        float mossMask = clamp((1.0 - rootCollar) * (0.58 + 0.42 * smoothstep(0.28, 0.72, mossNoise)) + upMoss, 0.0, 1.0);
 
-        // Continuous rich weathered Lake District fissured oak timber with deepened dark crevices & strong 0-0.75m root-base AO
+        // Lifted weathered warm grey-brown oak bark (matched to water2_desktop_hero.jpg, zero black trunk silhouettes!)
         float barkLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        float fissureContrast = smoothstep(0.08, 0.44, barkLuma);
-        vec3 weatheredTimber = vec3(barkLuma) * vec3(1.02, 0.93, 0.82);
-        vec3 barkBase = mix(diffuseColor.rgb, weatheredTimber, 0.28) * mix(0.56, 1.54, fissureContrast);
-        barkBase = mix(barkBase, vec3(0.16, 0.18, 0.14), lichenMask * 0.12);
-        barkBase = mix(barkBase, vec3(0.056, 0.104, 0.038), mossMask * 0.68);
-        barkBase *= mix(0.28, 1.0, baseRootAO) * mix(0.76, 1.0, rootCollar);
-        diffuseColor.rgb = barkBase * mix(vec3(0.88, 0.91, 0.95), vec3(1.0), cSh);
+        float fissureContrast = smoothstep(0.04, 0.44, barkLuma);
+        vec3 fissureCol = vec3(0.068, 0.056, 0.046);
+        vec3 taupeRidge = mix(vec3(0.275, 0.222, 0.174), vec3(0.465, 0.392, 0.312), smoothstep(0.12, 0.56, barkLuma));
+        vec3 barkBase = mix(fissureCol, mix(diffuseColor.rgb * vec3(1.18, 1.06, 0.94), taupeRidge, 0.56), fissureContrast);
+        barkBase = mix(barkBase, vec3(0.052, 0.078, 0.030), mossMask * 0.52);
+        barkBase *= mix(0.54, 1.0, baseRootAO) * mix(0.84, 1.0, rootCollar);
+        diffuseColor.rgb = barkBase * mix(vec3(0.82, 0.88, 0.94), vec3(1.0), cSh);
 
-        // Wrap diffuse + cool sky-blue shaded-face fill so weathered fissures read clearly on both sunlit & shaded sides
+        // Sunlit furrowed ridge lift + warm-grey sky fill + subtle azure rim-light + warm olive meadow bounce
         float skyBounce = clamp(bN.y * 0.5 + 0.5, 0.0, 1.0);
         float barkWrap = max(dot(bN, sunD) * 0.65 + 0.35, 0.0);
-        vec3 meadowBounce = max(-bN.y, 0.0) * vec3(0.13, 0.16, 0.08);
-        vec3 skyFill = mix(vec3(0.115, 0.132, 0.155), vec3(0.155, 0.165, 0.175), skyBounce);
-        vec3 sunLift = vec3(0.30, 0.265, 0.215) * pow(barkWrap, 1.25) * cSh * mix(0.62, 1.0, rootCollar);
-        totalEmissiveRadiance += diffuseColor.rgb * (skyFill + meadowBounce + sunLift);
+        float rimN = 1.0 - max(dot(bN, bV), 0.0);
+        vec3 skyRim = vec3(0.18, 0.26, 0.36) * (rimN * rimN * rimN) * (0.45 + 0.55 * skyBounce);
+        vec3 meadowBounce = max(-bN.y, 0.0) * vec3(0.08, 0.11, 0.04);
+        vec3 skyFill = mix(vec3(0.28, 0.28, 0.28), vec3(0.38, 0.39, 0.40), skyBounce);
+        vec3 sunLift = vec3(0.56, 0.48, 0.38) * (barkWrap * barkWrap) * mix(0.82, 1.32, fissureContrast) * cSh * mix(0.75, 1.0, rootCollar);
+        totalEmissiveRadiance += diffuseColor.rgb * (skyFill + meadowBounce + sunLift + skyRim);
       `)
       .replace('#include <fog_fragment>', /* glsl */ `
         #include <fog_fragment>
         float dist = length(cameraPosition - vBarkWorldPos);
-        float aerial = smoothstep(56.0, 165.0, dist) * 0.58;
+        float aerial = smoothstep(56.0, 165.0, dist) * 0.52;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, aerial);
       `)
       .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
@@ -696,18 +666,24 @@ export function createMeadowTrees(sunDir) {
 
   const leafTex = createMeadowCanopyTexture(isMobileTree);
   const clusterGeo = build3DLeafClusterGeo();
-  const canopyMat = new THREE.MeshStandardMaterial({
-    map: leafTex,
-    normalMap: REAL_SCANS.realLeavesNor,
-    normalScale: new THREE.Vector2(0.62, 0.62),
-    alphaTest: 0.42,
-    roughness: 0.86,
-    metalness: 0.0,
-    envMapIntensity: 0.24,
-    side: THREE.DoubleSide,
-  });
+  const canopyMat = isMobileTree
+    ? new THREE.MeshLambertMaterial({
+        map: leafTex,
+        alphaTest: 0.36,
+        side: THREE.DoubleSide,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: leafTex,
+        normalMap: REAL_SCANS.realLeavesNor,
+        normalScale: new THREE.Vector2(0.62, 0.62),
+        alphaTest: 0.42,
+        roughness: 0.86,
+        metalness: 0.0,
+        envMapIntensity: 0.24,
+        side: THREE.DoubleSide,
+      });
 
-  canopyMat.customProgramCacheKey = () => `meadow-canopy-oak-v22-${isMobileTree ? 'm' : 'd'}`;
+  canopyMat.customProgramCacheKey = () => `meadow-canopy-oak-v28-daytime-bb-${isMobileTree ? 'm' : 'd'}`;
   canopyMat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uCloudTime = CLOUD_SHADOW_UNIFORMS.uTime;
@@ -720,51 +696,70 @@ export function createMeadowTrees(sunDir) {
     shader.uniforms.uInReflPass = MOBILE_GRADE_UNIFORMS.uInReflPass;
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute float aCrownRadNorm;\nuniform float uTime;\nuniform float uWindAmp;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\nvarying float vCanCloudShadow;\n${CLOUD_SHADOW_GLSL}`)
+      .replace('#include <common>', `#include <common>\nattribute float aCrownRadNorm;\nuniform float uTime;\nuniform float uWindAmp;\nuniform vec3 uSunDir;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\nvarying float vCanCloudShadow;\nvarying float vNearDissolve;\n${isMobileTree ? 'varying vec3 vMobileBacklitSSS;\nvarying float vMobileRimDot;\nvarying float vMobileMipBoost;\n' : ''}${isMobileTree ? CLOUD_SHADOW_GLSL_MOBILE : CLOUD_SHADOW_GLSL}`)
       .replace('#include <begin_vertex>', /* glsl */ `
         #include <begin_vertex>
-        vCanLocalPos = position;
+        vCanLocalPos = vec3(position.x * 1.12, position.y * 1.12, 0.36);
         vCrownRadNorm = aCrownRadNorm;
         vec3 instOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float instScaleX = length(instanceMatrix[0].xyz);
+        float instScaleY = length(instanceMatrix[1].xyz);
+        vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+        vec3 camUp    = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
         vCanCloudShadow = getVolumetricCloudShadow(instOrigin);
         float ph = dot(instOrigin.xz, vec2(0.35, 0.28));
         float amp = uWindAmp * 0.30;
-        transformed.x += sin(uTime * 1.1 + ph + position.y * 0.8) * amp;
-        transformed.z += cos(uTime * 0.9 + ph * 1.3 + position.x * 0.8) * amp * 0.65;
+        vec3 windOff = vec3(
+          sin(uTime * 1.1 + ph + position.y * 0.8) * amp,
+          0.0,
+          cos(uTime * 0.9 + ph * 1.3 + position.x * 0.8) * amp * 0.65
+        );
+        vec3 bbWorldPos = instOrigin + camRight * (position.x * instScaleX) + camUp * (position.y * instScaleY) + windOff;
+        vec2 qN = clamp(position.xy / 0.84, -1.0, 1.0);
+        float qZ = sqrt(max(0.0, 1.0 - min(1.0, dot(qN, qN))));
+        vec3 toCamVec = cameraPosition - bbWorldPos;
+        float camDistV = length(toCamVec);
+        vNearDissolve = smoothstep(0.8, 2.4, camDistV);
+        vec3 toCamN = toCamVec / max(camDistV, 0.0001);
+        vCanWorldNorm = normalize(mix(camRight * qN.x + camUp * qN.y + toCamN * qZ, vec3(0.0, 1.0, 0.0), 0.22));
+        ${isMobileTree ? `float backDotV = clamp(dot(toCamN, -uSunDir), 0.0, 1.0);
+        vMobileBacklitSSS = (backDotV * backDotV * backDotV) * vec3(0.62, 0.68, 0.28);
+        vMobileRimDot = 1.0 - abs(dot(vCanWorldNorm, toCamN));
+        vMobileMipBoost = 1.0 + clamp(log2(max(camDistV * 0.14, 1.0)), 0.0, 3.0) * 0.09;` : ''}
+      `)
+      .replace('#include <project_vertex>', /* glsl */ `
+        vec4 mvPosition = viewMatrix * vec4(bbWorldPos, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
       `)
       .replace('#include <worldpos_vertex>', /* glsl */ `
-        #include <worldpos_vertex>
-        vCanWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
-        vCanWorldNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+        vec4 worldPosition = vec4(bbWorldPos, 1.0);
+        vCanWorldPos = bbWorldPos;
       `);
 
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 uSunDir;\nuniform vec3 uHazeColor;\nuniform float uInReflPass;\nuniform sampler2D uRealLeavesDiff;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\nvarying float vCanCloudShadow;\n${isMobileTree ? MOBILE_FILMIC_GRADE_GLSL : ''}`)
+      .replace('#include <common>', `#include <common>\nuniform vec3 uSunDir;\nuniform vec3 uHazeColor;\nuniform float uInReflPass;\nuniform sampler2D uRealLeavesDiff;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\nvarying float vCanCloudShadow;\nvarying float vNearDissolve;\n${isMobileTree ? 'varying vec3 vMobileBacklitSSS;\nvarying float vMobileRimDot;\nvarying float vMobileMipBoost;\n' : ''}${isMobileTree ? MOBILE_FILMIC_GRADE_GLSL : ''}`)
       .replace('#include <map_fragment>', /* glsl */ `
         #ifdef USE_MAP
           vec4 sampledDiffuseColor = texture2D( map, vMapUv );
-          ${isMobileTree ? '' : `vec2 mDx = dFdx( vMapUv * 1024.0 );
+          // Mipmap alpha coverage boost on BOTH desktop & mobile (vertex-hoisted on mobile for zero dFdx/dFdy/log2 fragment cost!)
+          ${isMobileTree
+            ? `sampledDiffuseColor.a = clamp( sampledDiffuseColor.a * vMobileMipBoost, 0.0, 1.0 );`
+            : `vec2 mDx = dFdx( vMapUv * 1024.0 );
           vec2 mDy = dFdy( vMapUv * 1024.0 );
           float mipLevel = max( 0.0, 0.5 * log2( max( dot( mDx, mDx ), dot( mDy, mDy ) ) ) );
           sampledDiffuseColor.a = clamp( sampledDiffuseColor.a * ( 1.0 + mipLevel * 0.13 ), 0.0, 1.0 );`}
-          // Distance-based near-camera dithered dissolve so no overhanging leaf card clips into any camera preset
-          float camDistLeaf = length( cameraPosition - vCanWorldPos );
-          float nearDissolve = smoothstep( 0.8, 2.4, camDistLeaf );
-          if ( nearDissolve < 0.999 ) {
+          // Hoisted vertex-computed near-camera dithered dissolve
+          if ( vNearDissolve < 0.999 ) {
             float ignLeaf = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
-            if ( nearDissolve < ignLeaf ) discard;
+            if ( vNearDissolve < ignLeaf ) discard;
           }
-          // Smooth grazing-angle alpha fade eliminates flat edge-on triangular leaf-card wedges
-          vec3 cardGeoN = normalize( cross( dFdx( vCanWorldPos ), dFdy( vCanWorldPos ) ) );
-          vec3 cardViewD = normalize( cameraPosition - vCanWorldPos );
-          float grazingFade = smoothstep( 0.15, 0.37, abs( dot( cardGeoN, cardViewD ) ) );
-          sampledDiffuseColor.a *= grazingFade;
+
           diffuseColor *= sampledDiffuseColor;
         #endif
       `)
-      .replace('#include <roughnessmap_fragment>', /* glsl */ `
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>\nnormal = vec3(0.0, 0.0, 1.0);`)
+      .replace('#include <roughnessmap_fragment>', isMobileTree ? '#include <roughnessmap_fragment>' : /* glsl */ `
         #include <roughnessmap_fragment>
-        // Subtle natural waxy leaf specular sheen (~0.62) on sunlit outer upper normals while keeping envMapIntensity 0.24 (zero silvery-blue wash!)
         vec3 leafNR = normalize(vCanWorldNorm);
         float sunUpLeaf = smoothstep(0.14, 0.78, dot(leafNR, normalize(uSunDir))) * smoothstep(-0.10, 0.55, leafNR.y) * smoothstep(0.38, 0.92, vCrownRadNorm);
         roughnessFactor = mix(0.84, 0.62, sunUpLeaf);
@@ -773,53 +768,54 @@ export function createMeadowTrees(sunDir) {
         #include <emissivemap_fragment>
         ${isMobileTree ? '' : `vec3 photoMicro = texture2D(uRealLeavesDiff, vCanWorldPos.xz * 0.85 + vCanWorldPos.y * 0.45).rgb;
         float photoLuma = dot(photoMicro, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb *= mix(0.86, 1.16, clamp(photoLuma * 1.35, 0.0, 1.0));`}
+        diffuseColor.rgb *= mix(0.90, 1.12, clamp(photoLuma * 1.35, 0.0, 1.0));`}
 
         float cSh = vCanCloudShadow;
-        vec3 cV = normalize(cameraPosition - vCanWorldPos);
         vec3 cN = normalize(vCanWorldNorm);
-        // Carve darker interior branch-cavity AO so crowns have crisp depth instead of marshmallow puffballs
+        // Smooth multi-layered 3D crown-field shading unified 1:1 between desktop & mobile
         float localRad = smoothstep(0.12, 1.08, length(vCanLocalPos));
         float crownRadiusNorm = clamp(vCrownRadNorm * 0.62 + localRad * 0.38, 0.0, 1.0);
-        float radAO = mix(0.42, 1.0, crownRadiusNorm);
-        float topAO = mix(0.76, 1.10, smoothstep(-0.68, 0.78, vCanLocalPos.y));
+        float radAO = mix(0.52, 1.0, crownRadiusNorm);
+        float topAO = mix(0.80, 1.12, smoothstep(-0.68, 0.78, vCanLocalPos.y));
         float wrapL = clamp(dot(cN, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
-        // Subtle canopy sub-lobe sculpted relief (brighter sun-facing lobe crests, soft cool undersides)
-        float lobeRelief = mix(0.88, 1.13, smoothstep(-0.35, 0.65, vCanLocalPos.y * 0.65 + (wrapL - 0.5) * 0.75));
+        float lobeRelief = mix(0.86, 1.14, smoothstep(-0.35, 0.65, vCanLocalPos.y * 0.65 + (wrapL - 0.5) * 0.75));
         float ao = radAO * topAO * lobeRelief;
-        // Filmic British olive-sage chlorophyll filter counteracts cool sky-fill silvery-blue wash
-        diffuseColor.rgb *= vec3(1.16, 1.03, 0.62) * ao * mix(vec3(0.90, 0.93, 0.92), vec3(1.0), cSh);
+        // Cohesive natural olive-green oak chlorophyll matched 1:1 with water2_desktop_hero.jpg
+        diffuseColor.rgb *= vec3(1.02, 0.98, 0.90) * ao * mix(vec3(0.82, 0.89, 0.95), vec3(1.0), cSh);
 
-        // Boosted backlit sunlit warm chartreuse leaf translucency + golden-olive rim glow
+        // Warm sunlit golden-olive crown highlights & lifted cool-green interior fill (zero black cavities, zero neon lime!)
+        ${isMobileTree
+          ? `vec3 backlitSSS = vMobileBacklitSSS * (0.48 + 0.52 * crownRadiusNorm);
+        float rimDot = vMobileRimDot;`
+          : `vec3 cV = normalize(cameraPosition - vCanWorldPos);
         float backDot = clamp(dot(cV, -uSunDir), 0.0, 1.0);
-        vec3 backlitSSS = ${isMobileTree ? '(backDot * backDot)' : 'pow(backDot, 2.7)'} * vec3(0.60, 0.74, 0.14) * (0.56 + 0.44 * crownRadiusNorm);
-        float sunCrown = smoothstep(0.26, 0.86, wrapL) * smoothstep(-0.18, 0.72, vCanLocalPos.y);
-        float rimDot = 1.0 - abs(dot(cN, cV));
-        float rimTrans = ${isMobileTree ? '(rimDot * rimDot)' : 'pow(rimDot, 2.2)'} * smoothstep(0.25, 0.85, wrapL) * crownRadiusNorm;
-        float groundBounce = smoothstep(0.30, -0.75, cN.y) * 0.32;
-        totalEmissiveRadiance += diffuseColor.rgb * backlitSSS * (0.70 + 0.30 * ao) * 2.30 * cSh;
-        totalEmissiveRadiance += diffuseColor.rgb * vec3(1.18, 1.16, 0.44) * (sunCrown * 0.36 + rimTrans * 0.24) * ao * cSh;
-        vec3 interiorChlorophyll = mix(vec3(0.22, 0.36, 0.10), vec3(0.46, 0.58, 0.16), smoothstep(0.18, 0.88, crownRadiusNorm));
-        float interiorShade = 1.0 - wrapL * 0.65;
-        totalEmissiveRadiance += diffuseColor.rgb * interiorChlorophyll * (0.20 + interiorShade * 0.18 + groundBounce * 0.72);
+        vec3 backlitSSS = pow(backDot, 2.6) * vec3(0.62, 0.68, 0.28) * (0.48 + 0.52 * crownRadiusNorm);
+        float rimDot = 1.0 - abs(dot(cN, cV));`}
+        float sunCrown = smoothstep(0.26, 0.84, wrapL) * smoothstep(-0.18, 0.72, vCanLocalPos.y);
+        float rimTrans = (rimDot * rimDot) * smoothstep(0.25, 0.85, wrapL) * crownRadiusNorm;
+        float groundBounce = smoothstep(0.30, -0.75, cN.y) * 0.28;
+        totalEmissiveRadiance += diffuseColor.rgb * backlitSSS * (0.60 + 0.40 * ao) * 1.40 * cSh;
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.98, 0.94, 0.50) * (sunCrown * 0.28 + rimTrans * 0.16) * ao * cSh;
+        vec3 interiorChlorophyll = mix(vec3(0.10, 0.16, 0.08), vec3(0.22, 0.28, 0.12), smoothstep(0.18, 0.88, crownRadiusNorm));
+        float interiorShade = 1.0 - wrapL * 0.60;
+        totalEmissiveRadiance += diffuseColor.rgb * interiorChlorophyll * (0.20 + interiorShade * 0.22 + groundBounce * 0.55);
       `)
       .replace('#include <lights_fragment_end>', /* glsl */ `
         #include <lights_fragment_end>
-        // Subtle warm sunlit waxy cuticle sheen on outer upper leaves while suppressing cool grazing sky wash
-        vec3 leafNS = normalize(vCanWorldNorm);
+        ${isMobileTree ? '' : `vec3 leafNS = normalize(vCanWorldNorm);
         float sunWaxy = smoothstep(0.14, 0.78, dot(leafNS, normalize(uSunDir))) * smoothstep(-0.08, 0.55, leafNS.y) * smoothstep(0.38, 0.92, vCrownRadNorm);
         reflectedLight.directSpecular *= mix(0.24, 0.62, sunWaxy);
-        reflectedLight.indirectSpecular *= 0.22;
+        reflectedLight.indirectSpecular *= 0.22;`}
         float canDirLuma = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
         float canBaseLuma = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.01);
         float canShadeMask = 1.0 - smoothstep(canBaseLuma * 0.14, canBaseLuma * 0.48, canDirLuma);
-        reflectedLight.indirectDiffuse *= mix(vec3(1.08, 1.04, 0.82), vec3(1.00, 1.14, 1.32), canShadeMask);
-        reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.110, 0.182, 0.310) * canShadeMask;
+        reflectedLight.indirectDiffuse *= mix(vec3(1.00, 1.00, 0.92), vec3(0.84, 0.94, 1.04), canShadeMask);
+        reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.016, 0.022, 0.014)) * vec3(0.085, 0.125, 0.120) * canShadeMask;
       `)
       .replace('#include <fog_fragment>', /* glsl */ `
         #include <fog_fragment>
         float dist = length(cameraPosition - vCanWorldPos);
-        float aerial = smoothstep(56.0, 165.0, dist) * 0.66;
+        float aerial = smoothstep(56.0, 165.0, dist) * 0.54;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, aerial);
       `)
       .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
@@ -834,19 +830,46 @@ export function createMeadowTrees(sunDir) {
   clusterGeo.setAttribute('aCrownRadNorm', new THREE.InstancedBufferAttribute(crownRadArr, 1));
   const canopyInst = new THREE.InstancedMesh(clusterGeo, canopyMat, canopySlots.length);
   canopyInst.castShadow = true;
-  canopyInst.receiveShadow = true;
+  canopyInst.receiveShadow = false;
   canopyInst.customDepthMaterial = new THREE.MeshDepthMaterial({
     depthPacking: THREE.RGBADepthPacking,
     map: leafTex,
     alphaTest: 0.42,
   });
+  canopyInst.customDepthMaterial.customProgramCacheKey = () => `meadow-canopy-depth-bb-v1-${isMobileTree ? 'm' : 'd'}`;
+  canopyInst.customDepthMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = windUniforms.uTime;
+    shader.uniforms.uWindAmp = windUniforms.uWindAmp;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nuniform float uTime;\nuniform float uWindAmp;`)
+      .replace('#include <begin_vertex>', /* glsl */ `
+        #include <begin_vertex>
+        vec3 instOriginD = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float instScaleXD = length(instanceMatrix[0].xyz);
+        float instScaleYD = length(instanceMatrix[1].xyz);
+        vec3 camRightD = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+        vec3 camUpD    = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+        float phD = dot(instOriginD.xz, vec2(0.35, 0.28));
+        float ampD = uWindAmp * 0.30;
+        vec3 windOffD = vec3(
+          sin(uTime * 1.1 + phD + position.y * 0.8) * ampD,
+          0.0,
+          cos(uTime * 0.9 + phD * 1.3 + position.x * 0.8) * ampD * 0.65
+        );
+        vec3 bbWorldPosD = instOriginD + camRightD * (position.x * instScaleXD) + camUpD * (position.y * instScaleYD) + windOffD;
+      `)
+      .replace('#include <project_vertex>', /* glsl */ `
+        vec4 mvPosition = viewMatrix * vec4(bbWorldPosD, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+      `);
+  };
 
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();
   for (let i = 0; i < canopySlots.length; i++) {
     const slot = canopySlots[i];
     dummy.position.set(slot.x, slot.y, slot.z);
-    dummy.rotation.set((rng() - 0.5) * 0.22, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.22);
+    dummy.rotation.set(0, 0, 0);
     const sx = slot.scale * (1.10 + rng() * 0.22);
     const sy = slot.scale * (1.06 + rng() * 0.22);
     const sz = slot.scale * (1.10 + rng() * 0.22);
@@ -854,25 +877,17 @@ export function createMeadowTrees(sunDir) {
     dummy.updateMatrix();
     canopyInst.setMatrixAt(i, dummy.matrix);
 
-    // Cohesive, natural sunlit summer oak chlorophyll (0.84..1.04 warm olive-emerald)
+    // Near-neutral per-tree/per-cluster hue & value variation (eliminates triple green/blue crush!)
     const w = slot.sunBias * (0.72 + 0.28 * rng());
-    if (slot.autumnMix > 0.1) {
-      tint.setRGB(
-        0.98 + slot.autumnMix * 0.12,
-        0.94 + (1.0 - slot.autumnMix) * 0.08,
-        0.48
-      );
-    } else {
-      // Natural ±10% per-tree English oak canopy hue & brightness variation: warm golden-olive to rich forest emerald
-      const th = (slot.treeHue !== undefined ? slot.treeHue : 0.5) - 0.5;
-      const tv = (slot.treeVal !== undefined ? slot.treeVal : 0.0) * 1.18;
-      tint.setRGB(
-        0.91 + w * 0.21,
-        0.95 + w * 0.16,
-        0.47 + (1.0 - w) * 0.04
-      );
-      tint.offsetHSL(th * 0.105, th * 0.14, tv * 1.10);
-    }
+    const th = (slot.treeHue !== undefined ? slot.treeHue : 0.5) - 0.5;
+    const tv = (slot.treeVal !== undefined ? slot.treeVal : 0.0) * 0.72;
+    const warmSunAcc = slot.autumnMix > 0.1 ? slot.autumnMix * 0.10 : 0.0;
+    tint.setRGB(
+      0.88 + w * 0.16 + warmSunAcc * 0.42,
+      0.92 + w * 0.12 + warmSunAcc * 0.08,
+      0.88 + (1.0 - w) * 0.08 - warmSunAcc * 0.18
+    );
+    tint.offsetHSL(th * 0.028, th * 0.035, tv * 0.55);
     canopyInst.setColorAt(i, tint);
   }
   canopyInst.instanceMatrix.needsUpdate = true;

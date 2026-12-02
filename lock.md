@@ -1,0 +1,98 @@
+# Visual Lock Registry — Meadow Lake Three.js (`26d1240` + `7a470a9` + `a5c69b1`)
+
+> **MANDATORY RULE:** **DO NOT MODIFY** any locked system, parameter, palette, shader block, or file region listed in this document unless the user explicitly asks to unlock it.
+>
+> **Locked Baseline Commits:**
+> - `26d1240` (`feat(daytime-polish2): natural filmic color grade, single rainbow, streak-free sky, clean shoreline seam & mobile parity`)
+> - `7a470a9` (`feat(daytime-polish4): eliminate shore seam, add seamless refracted underwater shore bed, curvy grass blades & denser near-XZ grass`)
+> - `a5c69b1` (`feat(daytime-polish5): zero grass shadow casting, smooth monotonic 4/3-seg blade arcs, stronger far-XZ land blend & pattern-free slopes` + top-down view widening)
+
+---
+
+## 1. Color Grade, Exposure & Lighting (LOCKED)
+
+- **Default Daytime Exposure (`src/assets.js`, line 11):**
+  - `DEFAULT_DAYTIME_EXPOSURE = 1.32`
+  - `renderer.toneMapping = THREE.ACESFilmicToneMapping` (`src/app.js`, line 158)
+  - `renderer.toneMappingExposure = isMobileDev ? (targetExp * 0.6) : 1.0` (`src/app.js`, line 160)
+  - `renderer.outputColorSpace = THREE.SRGBColorSpace` (`src/app.js`, line 161)
+- **Sun & Scene Lighting (`src/assets.js` line 7, `src/app.js` lines 221, 245–267):**
+  - `SUN_DIRECTION = new THREE.Vector3(-0.74, 0.34, 0.58).normalize()`
+  - `CLOUD_SHADOW_UNIFORMS.uCloudCover = 0.16`
+  - `scene.fog = new THREE.Fog('#b8d6dc', 92, 300)`
+  - `HemisphereLight('#78b4e6', '#566b32', 1.78)`
+  - `DirectionalLight('#fff4da', 5.65)` (sunLight)
+  - `DirectionalLight('#8ac0ea', 0.56)` at `(22, 20, -24)` (skyFill)
+- **Desktop Filmic Color Grade (`src/app.js`, `postMat` lines 297–434):**
+  - ACES fitted curve (`acesM1`, `acesM2`), gamma `1.0 / 2.2`, vignette `0.12`, bloom weight `0.10`, 5-tap luma FXAA, 4-tap SSAO.
+  - Natural photographic daylight grade:
+    - Shadow-to-midtone-to-highlight tint: `vec3(0.93, 0.97, 1.04)` -> `vec3(1.01, 1.00, 0.97)` -> `vec3(1.02, 1.01, 0.98)`
+    - Vibrance boost `0.07`, green-channel roll-off (`greenExcess * 0.78`, `col.g -= greenExcess * 0.090`), lifted shadow toe `vec3(0.024, 0.030, 0.032)`, S-curve `0.06`.
+- **Mobile Filmic Color Grade (`src/assets.js`, `MOBILE_FILMIC_GRADE_GLSL` lines 119–140):**
+  - Matched 1:1 with desktop `postMat` (`applyMobileFilmicGrade`).
+- **Shared Meadow Turf & Foliage Palette (`src/assets.js` lines 157–189, `src/foliage.js` lines 660, 886–888):**
+  - `evalSharedMeadowLandAlbedo`: `deepPine = vec3(0.030, 0.058, 0.026)`, `midMeadow = vec3(0.104, 0.156, 0.034)`, `sunMeadow = vec3(0.205, 0.252, 0.050)`.
+  - Clump tints: `colEmeraldHollow = '#607c4e'`, `colMidSward = '#98ae64'`, `colGoldenFescue = '#c8ca6c'`.
+
+---
+
+## 2. Trees — Canopies, Non-Crossed Billboards & Bark (LOCKED)
+
+- **Entire file `src/trees.js` is LOCKED at `26d1240`:**
+  - `createMeadowCanopyTexture` (lines 17–158): 1024×1024 desktop / 512×512 mobile airy lobed oak leaf sprig texture with 20–25% sky gaps and olive-green palette (`#2a3e1e` -> `#4c662a` -> `#7e9442`), bleed-filled transparent pixels (`42, 62, 30`).
+  - `MEADOW_TREE_SPECS` placement & archetypes (`src/assets.js` lines 340–358).
+  - Non-crossed camera-following oak billboards (`rotation = 0`, view-space normal `vec3(0.0, 0.0, 1.0)` in `canopyMat`, lines 667–907).
+  - Weathered warm grey-brown English oak bark (`barkMat`, lines 581–665, `#dfd4c6`, `normalScale: 2.25`, root collar AO + mossy tint + warm sunlit lift).
+
+---
+
+## 3. Clouds & Sky Dome (LOCKED)
+
+- **Locked region: `src/world.js` `createMeadowSkyDome` (lines 30–512):**
+  - Startup-baked `1024×512` `HalfFloatType` equirectangular sky RT (`skyBakeCount: 1` on mobile, 0 ms/frame live cost).
+  - Radiant natural daytime cerulean sky gradient (lines 222–240):
+    - `zenithCol = #1f66b5`, `midSkyCol = #69ace3`, `coolHoriz = #d8ecf8`, `warmHoriz = #f1f7fb`.
+    - Cirrus streak layer removed (clean, streak-free open cerulean sky).
+  - Minimalist daytime volumetric cumulus clouds (`sampleWeather`, `sampleCloudCheap`, `sampleCloudDensity`, 28/32-step raymarch with centered IGN jitter, lines 132–189 and 243–341).
+  - Default `uCloudCover = 0.16`.
+
+---
+
+## 4. Single Primary Rainbow (LOCKED)
+
+- **Locked region: `src/world.js` `createMeadowSkyDome` (lines 204–211, 278–281, 343–371):**
+  - Single sweeping primary rainbow arc (`bowCenter = normalize(vec3(0.06, -0.24, -1.0))`, angular band `22.6°–28.4°`, `rainbowShoulderClear` cloud corridor, `groundFade = smoothstep(0.02, 0.16, dir.y)`).
+  - **Zero secondary rainbow** (strictly removed and must not be re-added).
+  - `uRainbowStrength = 1.0`, primary intensity `0.48`, inner supernumerary glow `0.028`.
+
+---
+
+## 5. Seamless Refracted Underwater Shoreline Optics (`7a470a9`, LOCKED)
+
+- **`C^1` Pond Terrain Warp & Matte-Damp Earth Shoreline (`src/assets.js`, `src/world.js` lines 768–792, 1004–1012):**
+  - `C^1` smooth pond basin warp (`getPondSignedDistance`) with matte-damp earth shoreline (`roughnessFactor = mix(0.92, mix(0.76, 0.88, wetRoughNoise), wetEdge * 0.72)`) to prevent grazing sky-IBL mirror glow behind shoreline rocks.
+- **Basin Containment & Depth-Buffer Feathering (`src/world.js` lines 1335–1356, 1570–1572):**
+  - Strict pond basin containment (`vPondSd > -0.14 || pertSd > -0.12 || rawDepth <= 0.010` discard) with desktop `uRefractDepth` linear thickness feathering (`geomDepthFade = smoothstep(0.0, 0.14, trueThickness)` and `shoreEdgeFade`).
+- **`uBakedGround` Snell-Refracted Underwater Shore Bed (`src/world.js` lines 1375–1485):**
+  - Snell refraction (`refract(-V, N, 1.0 / 1.333)`) sampling startup-baked `uBakedGround` at refracted world XZ for seamless bank-to-bed continuity (`depth < 1.45 m`).
+  - Physical Beer-Lambert absorption (clear shallow shore bed `0.02–0.55 m` -> deep Lakeland tarn `> 0.65 m`) with refracted shallow underwater caustics and smooth Schlick Fresnel ramp.
+- **Bank-Seated Shoreline Boulders (`src/foliage.js` lines 1388–1410):**
+  - Every shoreline boulder firmly seated into the rising grassy bank (`pondSd in [0.12..0.48]`) with `rockInst.castShadow = false` so zero water slivers leak behind any stone.
+
+---
+
+## 6. Curvy 3D Grass, Zero Cast Shadows & XZ Land Blending (`a5c69b1` + Top-Down Widening, LOCKED)
+
+- **Zero Cast Shadows on All Grass (`src/foliage.js` lines 973, 1028, 1189, 1428–1431):**
+  - `castShadow = false` enforced on `grassInstA`, `grassInstB`, `rockInst`, and every mesh inside `foliage.group` (grass blades never cast shadows).
+- **4-Seg / 3-Seg Monotonic Arc Geometry (`src/foliage.js` `buildLongCurvy3DGrassGeo` lines 665–831, 1011–1017):**
+  - Smooth monotonic arc curvature (`theta(t) = baseLean + bendTotal * t^2`) with `segs = 4` (7 tris/blade) on desktop and `segs = 3` (5 tris/blade) on mobile for `grassInstA`, plus lean 1-seg (`segs = 1`) dual-strand `grassInstB` wall-to-wall field.
+- **`farLandBlend` Cohesion & `detailKeep` Attenuation (`src/foliage.js` lines 195–198, 565–592, 633–639):**
+  - `farLandBlend` progressive XZ camera-distance grass-to-land blend (`bladeKeep = rootBlend * mix(1.0, 0.08..0.12, farLandBlend)`, reaching `88–92%` `uBakedGround` terrain cohesion on far slopes) paired with `detailKeep` attenuation on per-blade color/split-groove/SSS/specular variance.
+- **Pattern-Free Hash22 / Radial Jitter & Domain-Warped Wind (`src/foliage.js` lines 293–297, 426–434, 977–980, 1092–1150):**
+  - R2 plastic-constant low-discrepancy placement with radial jitter (`Pass 1b–3`) and `mfHash` aperiodic clipmap cell offsets, plus domain-warped wind gusts (`wWarp`) on desktop.
+- **Top-Down View Widening (`src/foliage.js` lines 315–339):**
+  - Subtle `topDownAmt = smoothstep(0.35, 0.85, abs(toCamW.y))` combined via `viewWiden = max(edgeOn, topDownAmt * 0.68)` in the `bladeViewFatten` vertex shader block alongside Ghost of Tsushima edge-on widening (`~0 ms` GPU cost, zero change to horizontal hero framing).
+- **Frustum-Culled `grassInstB` Spatial Chunks (`src/foliage.js` lines 1182–1286):**
+  - Static distant `grassInstB` hillside bucketed into `CHUNK_SIZE_B = 20.0` m world XZ spatial chunks (merging tiny edge cells into `4–6` clean `THREE.InstancedMesh` chunks sharing `grassGeoB` and `grassMatB` for zero extra shader programs).
+  - Each chunk has `frustumCulled = true`, `castShadow = false`, `receiveShadow = false`, `matrixAutoUpdate = false`, and a tight world-space `boundingBox` & `boundingSphere` so Three.js CPU frustum-culls off-screen hillside chunks before vertex shader execution.
