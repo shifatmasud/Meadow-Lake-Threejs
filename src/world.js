@@ -583,7 +583,7 @@ export function createMeadowTerrain(sunDir) {
 
   const hazeCool = new THREE.Color('#b8d8f0'); // Crisp daytime cerulean aerial perspective haze
   const hazeWarm = new THREE.Color('#e2f0fa'); // Luminous sunlit horizon mist
-  material.customProgramCacheKey = () => `meadow-terrain-pastoral-v50-daytimebaked-${isMobileTerr ? 'm' : 'd'}`;
+  material.customProgramCacheKey = () => `meadow-terrain-pastoral-v51-p6-${isMobileTerr ? 'm' : 'd'}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uWaterY = { value: WATER_LEVEL };
@@ -846,7 +846,7 @@ export function createMeadowTerrain(sunDir) {
         {
           // Use startup-baked 1024x1024 PCFSoft tree shadows (0 shadow-map taps on mobile!) + velvety #151f21 shadow floor
           if (uIsMobile > 0.5 && uUseBakedGround > 0.5) {
-            reflectedLight.directDiffuse *= bakedSunMaskT;
+            reflectedLight.directDiffuse *= mix(0.16, 1.0, bakedSunMaskT);
           }
           float dirLumaT = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
           float baseLumaT = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.01);
@@ -862,7 +862,7 @@ export function createMeadowTerrain(sunDir) {
           vec3 skyMistFillT = vec3(0.088, 0.138, 0.185);
           vec3 grassBounceT = vec3(0.045, 0.068, 0.026);
           float shadowFloorLiftT = mix(0.38, 0.0, sunLitT);
-          reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.80, 0.92, 1.04), inCastShadowT * isMeadowT);
+          reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.94, 1.03, 1.12), inCastShadowT * isMeadowT);
           reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.010, 0.016, 0.012)) * (skyMistFillT * 0.88 + grassBounceT * 0.50) * shadowFloorLiftT * isMeadowT;
           reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.02, 1.06, 1.08), inCastShadowT * isCoveBankT);
           reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.010, 0.014, 0.014)) * skyMistFillT * 0.20 * inCastShadowT * isCoveBankT;
