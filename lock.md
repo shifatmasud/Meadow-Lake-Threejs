@@ -1,4 +1,4 @@
-# Visual Lock Registry — Meadow Lake Three.js (`26d1240` + `7a470a9` + `a5c69b1`)
+# Visual Lock Registry — Meadow Lake Three.js (`26d1240` + `7a470a9` + `a5c69b1` + `1c2e428`)
 
 > **MANDATORY RULE:** **DO NOT MODIFY** any locked system, parameter, palette, shader block, or file region listed in this document unless the user explicitly asks to unlock it.
 >
@@ -6,6 +6,7 @@
 > - `26d1240` (`feat(daytime-polish2): natural filmic color grade, single rainbow, streak-free sky, clean shoreline seam & mobile parity`)
 > - `7a470a9` (`feat(daytime-polish4): eliminate shore seam, add seamless refracted underwater shore bed, curvy grass blades & denser near-XZ grass`)
 > - `a5c69b1` (`feat(daytime-polish5): zero grass shadow casting, smooth monotonic 4/3-seg blade arcs, stronger far-XZ land blend & pattern-free slopes` + top-down view widening)
+> - `1c2e428` / GitHub `62a3b7d` & `644814c` (`fix(daytime-p6): normalize front grass color, enable desktop grassInstB baked tree shadows & lift cool-sky shadows`)
 
 ---
 
@@ -96,3 +97,19 @@
 - **Frustum-Culled `grassInstB` Spatial Chunks (`src/foliage.js` lines 1182–1286):**
   - Static distant `grassInstB` hillside bucketed into `CHUNK_SIZE_B = 20.0` m world XZ spatial chunks (merging tiny edge cells into `4–6` clean `THREE.InstancedMesh` chunks sharing `grassGeoB` and `grassMatB` for zero extra shader programs).
   - Each chunk has `frustumCulled = true`, `castShadow = false`, `receiveShadow = false`, `matrixAutoUpdate = false`, and a tight world-space `boundingBox` & `boundingSphere` so Three.js CPU frustum-culls off-screen hillside chunks before vertex shader execution.
+
+---
+
+## 7. Front Grass Color Normalization & Unified Cool-Sky Tree Shadows (`1c2e428`, LOCKED)
+
+- **`vOakCanopySun` on Desktop `grassInstB` & Per-Vertex `uBakedGround` Sampling (`src/foliage.js` lines 229, 343, 489–492, 545):**
+  - `vOakCanopySun` enabled for `(isLambertMobile || wallToWall3D)` so desktop `grassInstB` (`wallToWall3D: true`) receives baked oak canopy shadows (`vOakCanopySun = bgTap.a`) alongside mobile `grassInstA`.
+  - `uBakedGround` shadow & albedo sampled per-vertex at `vFolWorldPos.xz` (`vec2((vFolWorldPos.x + 64.0) / 128.0, (36.0 - vFolWorldPos.z) / 128.0)`) instead of `instOrigin.xz`.
+- **Near-Camera Front Grass Color Normalization (`src/foliage.js` lines 194, 521, 570, 572, 580–588):**
+  - Neutral `fgMask` foreground tint: `vec3(0.98, 1.00, 0.96)` (replacing `vec3(0.82, 0.90, 0.98)`).
+  - Lifted `selfAO` (`0.68` -> `1.26` on `vfold3d`) & warm `rootCoolTint` (`vec3(0.84, 0.90, 0.84)` -> `vec3(1.0)`).
+  - Near-camera mid-blade `1.22×` lift (`mix(1.0, 1.22, detailKeep * smoothstep(0.05, 0.45, vFolH))`) + `35%` `vExactLandCol` normalization (`mix(landGradCol, diffuseColor.rgb, mix(0.12, 0.65, detailKeep))` with `landGradCol` spanning `0.90–1.28×` near camera).
+  - Softened `splitGroove` (`0.84`, up from `0.48`) and reduced `bladeN` tilt (`0.26`, down from `0.44`).
+- **Unified `0.16` `skyFill` Direct-Diffuse Floor & Cool Sky-Bounce Shadow Lift (`src/foliage.js` lines 115, 613–616, 647–648; `src/world.js` lines 586, 849, 865):**
+  - Unified `0.16` `skyFill` direct-diffuse floor under cast tree shadows (`reflectedLight.directDiffuse *= mix(0.16, 1.0, vOakCanopySun)` on foliage and `mix(0.16, 1.0, bakedSunMaskT)` on mobile terrain) with `sunLitMask` gated by `vOakCanopySun` for `(isLambertMobile || wallToWall3D)`.
+  - Unified cool sky-bounce shadow lift (`vec3(0.94, 1.03, 1.12)`) across foliage (`petalShading` & `vfold3d`) and meadow terrain (`isMeadowT`) in `inCastShadowF` / `inCastShadowT`, with shader cache keys `meadow-foliage-realbotany-v54-p6-*` and `meadow-terrain-pastoral-v51-p6-*`.
