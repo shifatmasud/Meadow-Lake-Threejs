@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { WATER_LEVEL, SUN_DIRECTION, DEFAULT_DAYTIME_EXPOSURE, CLOUD_SHADOW_UNIFORMS, MOBILE_GRADE_UNIFORMS, BAKED_GROUND_UNIFORMS, BAKED_GROUND_BOUNDS, onTerrainTexturesReady, clamp, getPondSignedDistance, getTerrainHeight, applyScanAnisotropy } from './assets.js';
+import { WATER_LEVEL, SUN_DIRECTION, DEFAULT_DAYTIME_EXPOSURE, CLOUD_SHADOW_UNIFORMS, BAKED_GROUND_UNIFORMS, BAKED_GROUND_BOUNDS, onTerrainTexturesReady, clamp, getPondSignedDistance, getTerrainHeight, applyScanAnisotropy } from './assets.js';
 import { createMeadowSkyDome, createMeadowTerrain, createMeadowPond } from './world.js';
 import { createMeadowTrees } from './trees.js';
 import { createMeadowFoliage } from './foliage.js';
@@ -140,27 +140,25 @@ function initMeadowLakeScene() {
   const width = container.clientWidth || window.innerWidth || 1280;
   const height = container.clientHeight || window.innerHeight || 720;
 
-  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
   const isMobileDev = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520;
-  applyScanAnisotropy(renderer.capabilities.getMaxAnisotropy(), isMobileDev);
-  const getDpr = (w = container.clientWidth || window.innerWidth || 1280, h = container.clientHeight || window.innerHeight || 720) => {
+  const renderer = new THREE.WebGLRenderer({ antialias: !isMobileDev, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+  applyScanAnisotropy(renderer.capabilities.getMaxAnisotropy());
+  const getDpr = () => {
     const raw = window.devicePixelRatio || 1;
     if (isMobileDev) {
-      return Math.min(raw, 1.0);
+      return Math.min(raw, 0.90);
     }
     return Math.min(raw, 1.2);
   };
-  let curDpr = getDpr(width, height);
+  let curDpr = getDpr();
   renderer.setPixelRatio(curDpr);
   renderer.setSize(width, height);
   const targetExp = DEFAULT_DAYTIME_EXPOSURE;
-  MOBILE_GRADE_UNIFORMS.uMobileExposure.value = targetExp;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  // Match Three.js internal ACESFilmicToneMapping (/ 0.6) so mobile built-in materials match desktop postMat targetExp 1:1
-  renderer.toneMappingExposure = isMobileDev ? (targetExp * 0.6) : 1.0;
+  renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = isMobileDev ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
 
@@ -248,16 +246,13 @@ function initMeadowLakeScene() {
   sunLight.position.copy(SUN_DIRECTION).multiplyScalar(78);
   sunLight.target.position.set(0.0, 0.0, -6.0);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(isMobileDev ? 1024 : 2048, isMobileDev ? 1024 : 2048);
-  sunLight.shadow.radius = isMobileDev ? 2.2 : 2.6;
-  sunLight.shadow.bias = isMobileDev ? -0.00045 : -0.00050;
-  sunLight.shadow.normalBias = isMobileDev ? 0.055 : 0.055;
-  // Wide desktop frustum; tighter mobile frustum focused on pond & mid-ground hillside for soft organic shadows
+  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.radius = 2.6;
+  sunLight.shadow.bias = -0.00050;
+  sunLight.shadow.normalBias = 0.055;
   Object.assign(
     sunLight.shadow.camera,
-    isMobileDev
-      ? { left: -34, right: 34, top: 28, bottom: -26, near: 18, far: 145 }
-      : { left: -46, right: 46, top: 36, bottom: -36, near: 18, far: 160 }
+    { left: -46, right: 46, top: 36, bottom: -36, near: 18, far: 160 }
   );
   scene.add(sunLight);
   scene.add(sunLight.target);
@@ -286,25 +281,22 @@ function initMeadowLakeScene() {
   renderer.shadowMap.needsUpdate = true;
 
   const rtW = Math.max(1, Math.round(width * curDpr)), rtH = Math.max(1, Math.round(height * curDpr));
-  let postRT = null, postScene = null, postCam = null, postMat = null;
-  if (!isMobileDev) {
-  postRT = new THREE.WebGLRenderTarget(rtW, rtH, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: THREE.HalfFloatType });
+  const postRT = new THREE.WebGLRenderTarget(rtW, rtH, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: THREE.HalfFloatType });
   postRT.depthTexture = new THREE.DepthTexture(rtW, rtH);
   postRT.depthTexture.type = THREE.UnsignedIntType;
-  postScene = new THREE.Scene();
-  postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const postScene = new THREE.Scene();
+  const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
-  postMat = new THREE.ShaderMaterial({
+  const postMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     depthTest: false,
     depthWrite: false,
     uniforms: {
       tDiffuse:     { value: postRT.texture },
-      tDepth:       { value: isMobileDev ? null : postRT.depthTexture },
+      tDepth:       { value: postRT.depthTexture },
       uTexelSize:   { value: new THREE.Vector2(1.0 / rtW, 1.0 / rtH) },
       uBloomWeight: { value: 0.10 },
       uExposure:    { value: targetExp },
-      uIsMobile:    { value: isMobileDev ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
     fragmentShader: /* glsl */ `
@@ -314,7 +306,6 @@ function initMeadowLakeScene() {
       uniform vec2 uTexelSize;
       uniform float uBloomWeight;
       uniform float uExposure;
-      uniform float uIsMobile;
       in vec2 vUv;
       out vec4 fragColor;
 
@@ -371,9 +362,9 @@ function initMeadowLakeScene() {
             col = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
           }
         }
-        // Near-field DoF bokeh disabled so every foreground wildflower renders razor-sharp on mobile & desktop
+        // Near-field DoF bokeh disabled so every foreground wildflower renders razor-sharp
 
-        if (uIsMobile < 0.5) {
+        {
           float centerDepth = getLinearDepth(vUv);
           float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
           if (centerDepth < 45.0) {
@@ -433,7 +424,6 @@ function initMeadowLakeScene() {
     `,
   });
   postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
-  }
 
   const audioEngine = createMeadowAudioEngine();
 
@@ -534,7 +524,7 @@ function initMeadowLakeScene() {
       skyBakeCount: sky.skyBakeCount || 0,
       bakedGroundCount,
       reflectionRenderCount: water.getReflectionRenderCount ? water.getReflectionRenderCount() : 0,
-      motionViewportScale: +motionScale.toFixed(3),
+      antialias: !!(renderer.getContextAttributes && renderer.getContextAttributes().antialias),
     }),
   };
   window.__meadow = debugApi;
@@ -688,48 +678,11 @@ function initMeadowLakeScene() {
   });
   document.getElementById('inp-exp').addEventListener('input', (e) => {
     const v = parseFloat(e.target.value);
-    if (postMat) postMat.uniforms.uExposure.value = v;
-    else {
-      renderer.toneMappingExposure = v * 0.6;
-      MOBILE_GRADE_UNIFORMS.uMobileExposure.value = v;
-    }
+    postMat.uniforms.uExposure.value = v;
     document.getElementById('val-exp').textContent = v.toFixed(2);
   });
 
-  let motionScale = 1.0;
-  let lastAppliedScale = 1.0;
-  let motionHoldTimer = 0.0;
-
-  function applyMobileMotionViewport(s) {
-    const clamped = Math.max(0.76, Math.min(1.0, s));
-    if (Math.abs(clamped - lastAppliedScale) < 0.004 && clamped < 0.999) return;
-    lastAppliedScale = clamped;
-    if (clamped >= 0.996) {
-      renderer.setViewport(0, 0, lastResizeW, lastResizeH);
-      renderer.setScissorTest(false);
-      domEl.style.transform = '';
-      domEl.style.transformOrigin = '';
-    } else {
-      const vw = Math.max(1, Math.round(lastResizeW * clamped));
-      const vh = Math.max(1, Math.round(lastResizeH * clamped));
-      renderer.setViewport(0, 0, vw, vh);
-      renderer.setScissor(0, 0, vw, vh);
-      renderer.setScissorTest(true);
-      domEl.style.transformOrigin = '0 100%';
-      domEl.style.transform = `scale(${(lastResizeW / vw).toFixed(4)}, ${(lastResizeH / vh).toFixed(4)})`;
-    }
-  }
-
   function renderWithPostFX() {
-    if (isMobileDev) {
-      renderer.setRenderTarget(null);
-      applyMobileMotionViewport(motionScale);
-      renderer.render(scene, camera);
-      lastMainCalls = renderer.info.render.calls;
-      lastMainTris = renderer.info.render.triangles;
-      if (pendingGroundBake) bakeGround();
-      return;
-    }
     renderer.setRenderTarget(postRT);
     renderer.render(scene, camera);
     lastMainCalls = renderer.info.render.calls;
@@ -740,7 +693,6 @@ function initMeadowLakeScene() {
   }
 
   let rafId = 0, lastTime = performance.now(), tabHidden = false;
-  let govSamples = 0, govSumMs = 0, govFastFrames = 0;
   const onVisibility = () => {
     tabHidden = document.hidden;
     if (tabHidden) {
@@ -759,33 +711,6 @@ function initMeadowLakeScene() {
     const rawMs = Math.min(Math.max(now - lastTime, 0.0), 250.0);
     const dt = Math.min(rawMs * 0.001, 0.05);
     lastTime = now;
-    if (isMobileDev && rawMs > 0.5) {
-      govSumMs += rawMs;
-      govSamples++;
-      if (govSamples >= 4) {
-        const avgMs = govSumMs / govSamples;
-        govSumMs = 0;
-        govSamples = 0;
-        const maxMobDpr = Math.min(window.devicePixelRatio || 1, 1.0);
-        if (avgMs > 17.5 && curDpr > 0.905) {
-          const step = avgMs > 80.0 ? 0.12 : (avgMs > 30.0 ? 0.06 : 0.03);
-          curDpr = Math.max(0.90, +(curDpr - step).toFixed(2));
-          renderer.setPixelRatio(curDpr);
-          renderer.setSize(lastResizeW, lastResizeH, false);
-          govFastFrames = 0;
-        } else if (avgMs < 12.0) {
-          govFastFrames += 8;
-          if (govFastFrames >= 60 && curDpr < maxMobDpr - 0.005) {
-            curDpr = Math.min(maxMobDpr, +(curDpr + 0.04).toFixed(2));
-            renderer.setPixelRatio(curDpr);
-            renderer.setSize(lastResizeW, lastResizeH, false);
-            govFastFrames = 0;
-          }
-        } else {
-          govFastFrames = 0;
-        }
-      }
-    }
     waterElapsed += dt;
     scrubWindBoost = Math.max(0, scrubWindBoost - dt * 0.18);
     trees.windUniforms.uWindAmp.value = Math.min(0.42, windAmp + scrubWindBoost);
@@ -801,15 +726,6 @@ function initMeadowLakeScene() {
     const skyRefreshed = sky.renderBake ? sky.renderBake(renderer) : false;
     trees.update(waterElapsed);
     if (!orbitLocked || cameraGoal) controls.update();
-    if (isMobileDev) {
-      const activelyOrbiting = (!orbitLocked && isDraggingOrbit) || !!cameraGoal;
-      if (activelyOrbiting) motionHoldTimer = 0.22;
-      else motionHoldTimer = Math.max(0.0, motionHoldTimer - dt);
-      const targetScale = motionHoldTimer > 0.0 ? 0.76 : 1.0;
-      const rate = targetScale < motionScale ? 12.0 : 8.0;
-      motionScale += (targetScale - motionScale) * Math.min(1.0, dt * rate);
-      if (Math.abs(motionScale - targetScale) < 0.005) motionScale = targetScale;
-    }
     water.mesh.update(renderer, scene, camera, dt, skyRefreshed);
     renderWithPostFX();
   };
@@ -823,7 +739,7 @@ function initMeadowLakeScene() {
     lastResizeW = w; lastResizeH = h;
     camera.fov = (w / Math.max(1, h)) < 0.75 ? 55 : 46;
     camera.aspect = w / h; camera.updateProjectionMatrix();
-    curDpr = getDpr(w, h);
+    curDpr = getDpr();
     renderer.setPixelRatio(curDpr);
     renderer.setSize(w, h);
     if (postRT) {

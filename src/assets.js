@@ -47,42 +47,6 @@ export const CLOUD_SHADOW_GLSL = /* glsl */ `
   }
 `;
 
-export const CLOUD_SHADOW_GLSL_MOBILE = /* glsl */ `
-  uniform float uCloudTime;
-  uniform vec3 uCloudSunDir;
-  uniform float uCloudCover;
-
-  float csHash(vec2 p) {
-    vec3 a = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-    a += dot(a, a.yzx + 33.33);
-    return fract((a.x + a.y) * a.z);
-  }
-  float csNoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(csHash(i), csHash(i + vec2(1.0, 0.0)), u.x),
-      mix(csHash(i + vec2(0.0, 1.0)), csHash(i + vec2(1.0, 1.0)), u.x),
-      u.y
-    );
-  }
-  float getVolumetricCloudShadow(vec3 worldPos) {
-    float sunY = max(uCloudSunDir.y, 0.16);
-    vec2 cloudProj = worldPos.xz + (uCloudSunDir.xz / sunY) * 28.0 + vec2(uCloudTime * 0.52, uCloudTime * 0.22);
-    float cov = csNoise(cloudProj * 0.022);
-    float thresh = mix(0.80, 0.42, clamp(uCloudCover, 0.0, 1.0));
-    float shadowMask = smoothstep(thresh, thresh + 0.24, cov) * smoothstep(0.06, 0.28, uCloudCover);
-    return 1.0 - shadowMask * 0.18;
-  }
-`;
-
-
-// Shared live uniforms for mobile reflection skip & 1:1 unified mobile exposure across built-in + custom shaders
-export const MOBILE_GRADE_UNIFORMS = {
-  uInReflPass: { value: 0.0 },
-  uMobileExposure: { value: DEFAULT_DAYTIME_EXPOSURE },
-};
-
 // Shared live uniforms for startup-baked 1024x1024 ground albedo + PCFSoft tree shadows + contact AO RT
 export const BAKED_GROUND_BOUNDS = {
   minX: -64.0,
@@ -113,31 +77,6 @@ function _notifyTerrainTexLoaded() {
     _terrainTexListeners.length = 0;
   }
 }
-
-// Unified vibrant natural daytime Kodak/cinema filmic grade (matched 1:1 with desktop postMat, 0 extra passes)
-// Clean luminous highlights with soft roll-off, rich natural greens (zero acid-lime clipping), cool sky-filled shadows
-export const MOBILE_FILMIC_GRADE_GLSL = /* glsl */ `
-  vec3 applyMobileFilmicGrade(vec3 col) {
-    col = clamp(col, 0.0, 1.0);
-    float luma = dot(col, vec3(0.299, 0.587, 0.114));
-    // Natural photographic filmic daylight grade calibrated to water2_desktop_hero.jpg:
-    // Lifted cool-neutral shadows -> warm sunlit natural midtones -> clean luminous highlights
-    vec3 grade = mix(vec3(0.93, 0.97, 1.04), vec3(1.01, 1.00, 0.97), smoothstep(0.06, 0.46, luma));
-    grade = mix(grade, vec3(1.02, 1.01, 0.98), smoothstep(0.46, 0.88, luma));
-    col *= grade;
-    float gLuma = dot(col, vec3(0.299, 0.587, 0.114));
-    col = mix(vec3(gLuma), col, 1.04);
-    // Photographic green-channel roll-off: eliminates neon/kelly-emerald spikes into natural warm olive-meadow greens
-    float greenExcess = max(0.0, col.g - max(col.r, col.b));
-    float greenRoll = clamp(greenExcess * 0.78, 0.0, 0.28);
-    col = mix(col, vec3(gLuma) * vec3(1.03, 0.99, 0.95), greenRoll);
-    col.g -= greenExcess * 0.090;
-    // Soft lifted shadow toe (never crushed black) + gentle photographic S-curve
-    col = mix(col + vec3(0.024, 0.030, 0.032), col, smoothstep(0.0, 0.34, gLuma));
-    col = mix(col, col * col * (3.0 - 2.0 * col), 0.06);
-    return clamp(col, 0.0, 1.0);
-  }
-`;
 
 export const SHARED_TURF_ALBEDO_GLSL = /* glsl */ `
   float stHash(vec2 p) {
@@ -244,48 +183,14 @@ export const REAL_SCAN_URIS = {
 const _texLoader = new THREE.TextureLoader();
 _texLoader.setCrossOrigin('anonymous');
 
-const _IS_MOBILE_ASSET = typeof navigator !== 'undefined' && (
-  /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')
-  || (typeof window !== 'undefined' && Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520)
-);
-
 export function loadRealScanTex(url, isColor = true, repX = 1, repY = 1, onReady = null) {
-  const tex = _texLoader.load(url, (loaded) => {
-    // Downscale 1K PBR scans to 512x512 on mobile (-75% texture RAM & VRAM, desktop 1K untouched)
-    const img = loaded.image;
-    if (_IS_MOBILE_ASSET && img && img.width > 512 && typeof document !== 'undefined') {
-      const c = document.createElement('canvas');
-      c.width = 512; c.height = 512;
-      const ctx = c.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(img, 0, 0, 512, 512);
-        if (typeof createImageBitmap === 'function') {
-          createImageBitmap(c).then((bmp) => {
-            c.width = 0; c.height = 0;
-            loaded.image = bmp;
-            loaded.needsUpdate = true;
-            if (onReady) onReady();
-          }).catch(() => {
-            loaded.image = c;
-            loaded.needsUpdate = true;
-            if (onReady) onReady();
-          });
-        } else {
-          loaded.image = c;
-          loaded.needsUpdate = true;
-          if (onReady) onReady();
-        }
-      } else if (onReady) {
-        onReady();
-      }
-    } else if (onReady) {
-      onReady();
-    }
+  const tex = _texLoader.load(url, () => {
+    if (onReady) onReady();
   });
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repX, repY);
-  tex.anisotropy = _IS_MOBILE_ASSET ? 1 : 4;
+  tex.anisotropy = 4;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   return tex;
 }
@@ -309,11 +214,7 @@ export const REAL_SCANS = {
   leafyGrassRough: loadRealScanTex(REAL_SCAN_URIS.leafyGrassRough, false, 1, 1),
 };
 
-export function applyScanAnisotropy(maxAniso, isMobile = false) {
-  if (isMobile) {
-    for (const tex of Object.values(REAL_SCANS)) tex.anisotropy = 1;
-    return;
-  }
+export function applyScanAnisotropy(maxAniso) {
   const barkAniso = Math.min(8, Math.max(1, maxAniso || 1));
   REAL_SCANS.barkDiff.anisotropy = barkAniso;
   REAL_SCANS.barkNor.anisotropy = barkAniso;

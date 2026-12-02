@@ -1,4 +1,4 @@
-# Visual Lock Registry — Meadow Lake Three.js (`26d1240` + `7a470a9` + `a5c69b1` + `1c2e428`)
+# Visual Lock Registry — Meadow Lake Three.js (`26d1240` + `7a470a9` + `a5c69b1` + `1c2e428` + `1a0cb26` + Pass 8)
 
 > **MANDATORY RULE:** **DO NOT MODIFY** any locked system, parameter, palette, shader block, or file region listed in this document unless the user explicitly asks to unlock it.
 >
@@ -7,6 +7,8 @@
 > - `7a470a9` (`feat(daytime-polish4): eliminate shore seam, add seamless refracted underwater shore bed, curvy grass blades & denser near-XZ grass`)
 > - `a5c69b1` (`feat(daytime-polish5): zero grass shadow casting, smooth monotonic 4/3-seg blade arcs, stronger far-XZ land blend & pattern-free slopes` + top-down view widening)
 > - `1c2e428` / GitHub `62a3b7d` & `644814c` (`fix(daytime-p6): normalize front grass color, enable desktop grassInstB baked tree shadows & lift cool-sky shadows`)
+> - `1a0cb26` (`fix(daytime-p7): organic caustic web & clear shoreline pebbles, seamless grass root collar, weathered mossy granite boulders`)
+> - Pass 8 (`feat(daytime-p8): unified 1:1 desktop pipeline across mobile & desktop; mobile only caps DPR 0.90 + antialias: false`)
 
 ---
 
@@ -15,7 +17,7 @@
 - **Default Daytime Exposure (`src/assets.js`, line 11):**
   - `DEFAULT_DAYTIME_EXPOSURE = 1.32`
   - `renderer.toneMapping = THREE.ACESFilmicToneMapping` (`src/app.js`, line 158)
-  - `renderer.toneMappingExposure = isMobileDev ? (targetExp * 0.6) : 1.0` (`src/app.js`, line 160)
+  - `renderer.toneMappingExposure = 1.0` (`src/app.js`, unified across desktop & mobile)
   - `renderer.outputColorSpace = THREE.SRGBColorSpace` (`src/app.js`, line 161)
 - **Sun & Scene Lighting (`src/assets.js` line 7, `src/app.js` lines 221, 245–267):**
   - `SUN_DIRECTION = new THREE.Vector3(-0.74, 0.34, 0.58).normalize()`
@@ -29,8 +31,6 @@
   - Natural photographic daylight grade:
     - Shadow-to-midtone-to-highlight tint: `vec3(0.93, 0.97, 1.04)` -> `vec3(1.01, 1.00, 0.97)` -> `vec3(1.02, 1.01, 0.98)`
     - Vibrance boost `0.07`, green-channel roll-off (`greenExcess * 0.78`, `col.g -= greenExcess * 0.090`), lifted shadow toe `vec3(0.024, 0.030, 0.032)`, S-curve `0.06`.
-- **Mobile Filmic Color Grade (`src/assets.js`, `MOBILE_FILMIC_GRADE_GLSL` lines 119–140):**
-  - Matched 1:1 with desktop `postMat` (`applyMobileFilmicGrade`).
 - **Shared Meadow Turf & Foliage Palette (`src/assets.js` lines 157–189, `src/foliage.js` lines 660, 886–888):**
   - `evalSharedMeadowLandAlbedo`: `deepPine = vec3(0.030, 0.058, 0.026)`, `midMeadow = vec3(0.104, 0.156, 0.034)`, `sunMeadow = vec3(0.205, 0.252, 0.050)`.
   - Clump tints: `colEmeraldHollow = '#607c4e'`, `colMidSward = '#98ae64'`, `colGoldenFescue = '#c8ca6c'`.
@@ -113,3 +113,26 @@
 - **Unified `0.16` `skyFill` Direct-Diffuse Floor & Cool Sky-Bounce Shadow Lift (`src/foliage.js` lines 115, 613–616, 647–648; `src/world.js` lines 586, 849, 865):**
   - Unified `0.16` `skyFill` direct-diffuse floor under cast tree shadows (`reflectedLight.directDiffuse *= mix(0.16, 1.0, vOakCanopySun)` on foliage and `mix(0.16, 1.0, bakedSunMaskT)` on mobile terrain) with `sunLitMask` gated by `vOakCanopySun` for `(isLambertMobile || wallToWall3D)`.
   - Unified cool sky-bounce shadow lift (`vec3(0.94, 1.03, 1.12)`) across foliage (`petalShading` & `vfold3d`) and meadow terrain (`isMeadowT`) in `inCastShadowF` / `inCastShadowT`, with shader cache keys `meadow-foliage-realbotany-v54-p6-*` and `meadow-terrain-pastoral-v51-p6-*`.
+
+---
+
+## 8. Pass 7 Visual Locks — Organic Caustics, Seamless Grass Roots & Weathered Granite Boulders (`1a0cb26`, LOCKED)
+
+- **Organic Caustic Web & Clear Shoreline Pebbles (`src/world.js`):**
+  - Multi-scale domain-warped ridged caustic web (`sharpCaus`) combined with GPGPU caustics (`uCausticsMap`) strictly depth-gated to the shallow littoral shelf (`0.05 < depth < 1.05`).
+  - Crisp Poly Haven `pondBedDiff` / `pondBedNor` pebble micro-texture right at `0–0.25 m` waterline (`shorePebSharp`) with `uBakedGround` bank-to-bed continuity (`shoreContinuity`) and close-up terrain micro-turf/pebble grain (`nearCamT < 12.0`).
+- **Seamless Grass Root Emergence Collar (`src/foliage.js`):**
+  - Lower blade root collar (`vFolH <= 0.14–0.16`) matches underlying terrain albedo (`vExactLandCol`) and slope normal (`vTerrainSlopeNorm`) with lifted `selfAO` (`1.00 -> 1.24`), warm `rootSunLift`, and `castShadow = false` on all grass meshes.
+- **Weathered Lake District Mossy Granite & Slate Boulders (`src/foliage.js`):**
+  - Remodeled angular `IcosahedronGeometry(0.38, 2)` (`320` tris/boulder) with 6 geological cleavage planes, ridged strata, and flat buried bottom seat.
+  - `MeshStandardMaterial` (`meadow-shore-granite-v9-p7`) with triplanar slate fracture height (`triplanarSlateHeight`), screen-space derivative normal perturbation, crevice AO, `0.42×` wet capillary waterline band, and upward-facing olive moss (`rN.y > 0.55`), placed in 4 asymmetric bank-seated outcrops.
+
+---
+
+## 9. Pass 8 Lock — Unified 1:1 Desktop Pipeline (LOCKED)
+
+- **Single Unified Rendering Pipeline (`src/app.js`, `src/assets.js`, `src/foliage.js`, `src/trees.js`, `src/world.js`):**
+  - **Only Mobile Difference (`src/app.js`):** `isMobileDev` is used **exclusively** for:
+    1. `renderer` creation: `antialias: !isMobileDev` (mobile uses `antialias: false`).
+    2. Pixel ratio cap: `Math.min(window.devicePixelRatio || 1, 0.90)` on mobile (`370×823` canvas on `412×915` viewport), `1.2` on desktop.
+  - **Zero Extra Mobile Code:** All other mobile shader, geometry, texture, shadow, water, sky, and post-FX branches are removed. Both Desktop and Mobile run 1:1 identical `postRT` + `postMat` filmic post-processing (SSAO, 4-tap bloom, 5-tap FXAA, ACES filmic grade), `2048×2048` `PCFShadowMap`, full 1K Poly Haven PBR scans with identical anisotropy, `1024×512` startup sky bake (`skyBakeCount: 1`), `640×360` on-demand planar reflection RT (`reflectionRenderCount: 1`), `512×288` refraction RT + depth buffer, `256` GPGPU water + `512` caustics, `MeshStandardMaterial` terrain (`84×84`), bark, canopy (`1024×1024`), granite boulders (`320` tris), and curvy 4-seg foreground grass (`PATCH_SIZE_A = 11.8`, `TARGET_RING_A = 2280`) + `20m × 20m` frustum-culled `grassInstB` chunks (`TARGET_WALL_B = 8850`).
