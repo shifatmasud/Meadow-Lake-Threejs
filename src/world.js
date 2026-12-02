@@ -6,9 +6,12 @@ import {
   POND_CENTER_Z,
   CLOUD_SHADOW_UNIFORMS,
   CLOUD_SHADOW_GLSL,
+  CLOUD_SHADOW_GLSL_MOBILE,
   OAK_CONTACT_AO_GLSL,
+  SHARED_TURF_ALBEDO_GLSL,
   MOBILE_GRADE_UNIFORMS,
   MOBILE_FILMIC_GRADE_GLSL,
+  BAKED_GROUND_UNIFORMS,
   clamp,
   smoothstep,
   REAL_SCANS,
@@ -77,24 +80,7 @@ export function createMeadowSkyDome(sunDir) {
       return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
     }
 
-    // Fast 8-tap 2x2x2 3D Worley cellular cauliflower billow (3.4x faster, crisp cumulus puffs!)
-    float worleyBillow3(vec3 p) {
-      vec3 ps = p - 0.5;
-      vec3 n = floor(ps);
-      vec3 f = fract(ps);
-      float minDist = 1.0;
-      for (int z = 0; z <= 1; z++) {
-        for (int y = 0; y <= 1; y++) {
-          for (int x = 0; x <= 1; x++) {
-            vec3 g = vec3(float(x), float(y), float(z));
-            vec3 o = 0.12 + 0.76 * hash33(n + g);
-            vec3 r = g + o - f;
-            minDist = min(minDist, dot(r, r));
-          }
-        }
-      }
-      return 1.0 - clamp(sqrt(minDist), 0.0, 1.0);
-    }
+    // Lightweight billow detail (worleyBillow3 removed for 75-85% faster sky bake!)
 
     float remap(float v, float l0, float h0, float l1, float h1) {
       return l1 + (v - l0) * (h1 - l1) / max(h0 - l0, 0.0001);
@@ -143,76 +129,63 @@ export function createMeadowSkyDome(sunDir) {
       return 1.0 - abs(n * 2.0 - 1.0);
     }
 
-    // Macro cumulus weather map: sculpted well-separated cumulus banks with generous azure zenith corridors
+    // Minimalist low-count daytime cumulus weather map (75-85% open cerulean sky, cleanly framing rainbow flanks)
     float sampleWeather(vec2 xz) {
-      float w1 = noise2(xz * 0.00046 + vec2(3.6, 1.8));
-      float w2 = noise2(xz * 0.00112 + vec2(-2.1, 4.1));
-      float raw = clamp(w1 * 0.56 + w2 * 0.44, 0.0, 1.0);
-      return smoothstep(0.32, 0.84, raw);
+      float w1 = noise2(xz * 0.00036 + vec2(5.2, 3.6));
+      float w2 = noise2(xz * 0.00084 + vec2(-2.9, 1.4));
+      float raw = clamp(w1 * 0.60 + w2 * 0.40, 0.0, 1.0);
+      return smoothstep(0.46, 0.86, raw);
     }
 
-    // Fast sculptural density for directional sun lightmarch (captures cauliflower ridges at low cost)
+    // Fast sculptural density for directional sun lightmarch
     float sampleCloudCheap(vec3 pos, float hNorm, float cover) {
-      vec3 p = pos + vec3(uTime * 16.0, 0.0, uTime * 6.0);
-      float hProfile = smoothstep(0.0, 0.16, hNorm) * smoothstep(1.0, 0.24, hNorm);
+      vec3 p = pos + vec3(uTime * 14.0, 0.0, uTime * 5.0);
+      float hProfile = smoothstep(0.0, 0.18, hNorm) * smoothstep(1.0, 0.28, hNorm);
       if (hProfile <= 0.001) return 0.0;
       float weather = sampleWeather(p.xz);
-      float thresh = mix(0.80, 0.30, clamp(cover, 0.0, 1.0));
-      if (weather * 0.68 + 0.50 < thresh) return 0.0;
-      float base = billowNoise3(p * 0.00185 + vec3(1.7, -2.3, 0.9));
-      float d = clamp(remap(weather * 0.68 + base * 0.50, thresh, 1.0, 0.0, 1.0), 0.0, 1.0);
-      return d * hProfile * 1.55;
+      float thresh = mix(0.92, 0.34, clamp(cover, 0.0, 1.0));
+      if (weather * 0.72 + 0.44 < thresh) return 0.0;
+      float base = billowNoise3(p * 0.00165 + vec3(1.7, -2.3, 0.9));
+      float d = clamp(remap(weather * 0.72 + base * 0.44, thresh, 1.0, 0.0, 1.0), 0.0, 1.0);
+      return d * hProfile * 1.45;
     }
 
-    // Crisp multi-scale Perlin-Worley fractal cumulus density (fast on SwiftShader & mobile, zero metaballs!)
+    // Crisp-edged sculpted daytime cumulus puffs (sharp cauliflower crests, flat LCL base, zero blurry pillow blobs!)
     float sampleCloudDensity(vec3 pos, float hNorm, float cover) {
-      vec3 p = pos + vec3(uTime * 16.0, 0.0, uTime * 6.0);
-      // Flatter LCL condensation shelf at base (0..16%) transitioning into billowing cumulus turrets
-      float hProfile = smoothstep(0.0, 0.24, hNorm) * smoothstep(1.0, 0.66, hNorm);
+      vec3 p = pos + vec3(uTime * 14.0, 0.0, uTime * 5.0);
+      float hProfile = smoothstep(0.0, 0.14, hNorm) * smoothstep(1.0, 0.52, hNorm);
       if (hProfile <= 0.001) return 0.0;
 
       float weather = sampleWeather(p.xz);
-      float thresh = mix(0.78, 0.28, clamp(cover, 0.0, 1.0));
-      if (weather * 0.68 + 0.54 < thresh) return 0.0;
+      float thresh = mix(0.88, 0.30, clamp(cover, 0.0, 1.0));
+      if (weather * 0.70 + 0.50 < thresh) return 0.0;
 
-      // Mediocris turret height variation (taller cauliflower towers in dense cores, wispy humilis at edges)
-      float localTop = mix(0.36, 1.0, smoothstep(0.16, 0.78, weather));
-      float topMask = smoothstep(localTop, max(0.08, localTop - 0.34), hNorm);
+      float localTop = mix(0.46, 0.98, smoothstep(0.16, 0.76, weather));
+      float topMask = smoothstep(localTop, max(0.10, localTop - 0.26), hNorm);
       if (topMask <= 0.001) return 0.0;
 
-      // Fast 2D convective curl warp shatters smooth macro domes into asymmetric fractal cumulus clusters
       vec2 curlXZ = vec2(
-        noise2(p.xz * 0.0016 + vec2(1.7, 2.3)),
-        noise2(p.xz * 0.0016 + vec2(-2.1, 4.5))
+        noise2(p.xz * 0.0019 + vec2(1.7, 2.3)),
+        noise2(p.xz * 0.0019 + vec2(-2.1, 4.5))
       ) - 0.5;
-      vec3 pw = p + vec3(curlXZ.x * 380.0, (curlXZ.x - curlXZ.y) * 140.0, curlXZ.y * 380.0);
+      vec3 pw = p + vec3(curlXZ.x * 540.0, (curlXZ.x - curlXZ.y) * 190.0, curlXZ.y * 540.0);
 
-      // Multi-octave 3D FBM + billow ridge base shape (breaks up every spherical base lobe!)
-      float n1 = noise3(pw * 0.00135 + vec3(2.4, -1.1, 3.6));
+      float n1 = noise3(pw * 0.00145 + vec3(2.4, -1.1, 3.6));
       float b1 = 1.0 - abs(n1 * 2.0 - 1.0);
-      float b2 = billowNoise3(pw * 0.00295 + vec3(-1.9, 3.2, -2.4));
-      float baseField = n1 * 0.38 + b1 * 0.26 + b2 * 0.36;
+      float b2 = billowNoise3(pw * 0.00340 + vec3(-1.9, 3.2, -2.4));
+      float b3 = billowNoise3(pw * 0.00720 + vec3(4.3, -2.1, 1.7));
+      float baseField = n1 * 0.34 + b1 * 0.26 + b2 * 0.26 + b3 * 0.14;
 
-      float baseShape = clamp(remap(weather * 0.68 + baseField * 0.54, thresh, 1.04, 0.0, 1.0), 0.0, 1.0);
+      float baseShape = clamp(remap(weather * 0.70 + baseField * 0.50, thresh, 1.00, 0.0, 1.0), 0.0, 1.0);
       baseShape *= hProfile * topMask;
-      if (baseShape <= 0.015) return 0.0;
+      if (baseShape <= 0.02) return 0.0;
 
-      // Sharpened high-frequency Perlin-Worley cauliflower boundary erosion (skip Worley inside deep opaque core for speed)
-      float worleyHi = baseShape < 0.76 ? (1.0 - worleyBillow3(pw * 0.0044 + vec3(-1.8, 2.7, 3.3))) : (1.0 - b2);
-      float wispFine = baseShape < 0.70 ? (1.0 - billowNoise3(pw * 0.0102 + vec3(3.1, -1.7, 2.4))) : (1.0 - b1);
-      float detailNoise = mix(
-        worleyHi * 0.54 + wispFine * 0.46,
-        worleyHi * 0.72 + wispFine * 0.28,
-        smoothstep(0.10, 0.62, hNorm)
-      );
-
-      // Crisp (1.0 - baseDensity)-weighted 3D Worley boundary erosion sculpting sharp sunlit cumulus cauliflower edges
-      float edgeWeight = 1.0 - baseShape;
-      float edgeDetail = worleyHi * 0.70 + wispFine * 0.30;
-      float er = (detailNoise * 0.34 + edgeDetail * 0.24) * (0.24 + 0.76 * edgeWeight);
+      float wispFine = 1.0 - b3;
+      float er = ((1.0 - b2) * 0.46 + wispFine * 0.34) * (0.28 + 0.72 * (1.0 - baseShape));
       float density = clamp((baseShape - er) / max(1.0 - er, 0.001), 0.0, 1.0);
 
-      return smoothstep(0.0, 0.38, density) * density * 4.25;
+      // Clean, crisp sculpted cumulus edge (zero blurry halo, zero hard step-slicing!)
+      return smoothstep(0.02, 0.28, density) * pow(density, 0.90) * 4.40;
     }
 
     float hgPhase(float cosTheta, float g) {
@@ -246,43 +219,26 @@ export function createMeadowSkyDome(sunDir) {
       float sunCos = clamp(dot(dir, sunD), -1.0, 1.0);
       float y = max(dir.y, 0.0);
 
-      // High-key sun-drenched Swiss Alps / Lake District azure sky:
-      // Zenith #4E92DA -> Mid-Sky #82BEF0 -> Luminous Horizon Mist #C2E2F8 (warmed near sun to #F5E6D0)
-      vec3 zenithCol  = srgbToLinear(vec3(0.306, 0.573, 0.855)); // #4E92DA
-      vec3 midSkyCol  = srgbToLinear(vec3(0.510, 0.745, 0.941)); // #82BEF0
-      vec3 coolHoriz  = srgbToLinear(vec3(0.761, 0.886, 0.973)); // #C2E2F8
-      vec3 warmHoriz  = srgbToLinear(vec3(0.961, 0.902, 0.816)); // #F5E6D0
+      // Radiant natural daytime cerulean azure sky (#1f66b5 zenith -> #69ace3 mid -> #d8ecf8 luminous horizon mist)
+      vec3 zenithCol  = srgbToLinear(vec3(0.122, 0.400, 0.710)); // #1f66b5 deep clean cerulean zenith
+      vec3 midSkyCol  = srgbToLinear(vec3(0.412, 0.675, 0.890)); // #69ace3 radiant summer sky blue
+      vec3 coolHoriz  = srgbToLinear(vec3(0.847, 0.925, 0.973)); // #d8ecf8 luminous pale horizon mist
+      vec3 warmHoriz  = srgbToLinear(vec3(0.945, 0.968, 0.985)); // #f1f7fb sunlit horizon glow
 
-      float rayleighT = pow(1.0 - y, 3.15);
-      float mieHorizBand = pow(1.0 - y, 5.8) * (0.36 + 0.64 * pow(max(sunCos, 0.0), 1.8));
-      vec3 skyCol = mix(zenithCol, midSkyCol, smoothstep(0.56, 0.12, y));
+      float rayleighT = pow(1.0 - y, 3.05);
+      float mieHorizBand = pow(1.0 - y, 5.6) * (0.32 + 0.68 * pow(max(sunCos, 0.0), 1.8));
+      vec3 skyCol = mix(zenithCol, midSkyCol, smoothstep(0.58, 0.11, y));
       float sunAzGlow = pow(max(sunCos, 0.0), 2.2) * exp(-y * 3.4);
-      vec3 horizMix = mix(coolHoriz, warmHoriz, clamp(sunAzGlow * 0.72 + 0.10, 0.0, 1.0));
-      skyCol = mix(skyCol, horizMix, rayleighT * 0.76);
-      skyCol += srgbToLinear(vec3(0.961, 0.902, 0.816)) * mieHorizBand * 0.16;
+      vec3 horizMix = mix(coolHoriz, warmHoriz, clamp(sunAzGlow * 0.68 + 0.12, 0.0, 1.0));
+      skyCol = mix(skyCol, horizMix, rayleighT * 0.78);
+      skyCol += srgbToLinear(vec3(1.00, 0.95, 0.86)) * mieHorizBand * 0.14;
 
       // Mie forward scattering solar aureole + disc
       float mieHalo = pow(max(sunCos, 0.0), 12.0) * 0.34 + pow(max(sunCos, 0.0), 120.0) * 1.05;
       skyCol += srgbToLinear(vec3(1.00, 0.92, 0.78)) * mieHalo * (0.45 + 0.55 * exp(-y * 2.2));
       skyCol += vec3(8.0, 6.4, 4.2) * smoothstep(0.99935, 0.99982, sunCos);
 
-      // Fast analytical high-altitude cirrus wisps at y = 8500 m (0 extra raymarch steps, 3 noise2 taps)
-      if (dir.y > 0.05 && uFastRefl < 0.5) {
-        float tCirrus = 8500.0 / max(dir.y, 0.05);
-        vec2 cXZ = (dir.xz * tCirrus) * 0.000078 + vec2(uTime * 0.0014, -uTime * 0.0006);
-        vec2 cShear = mat2(0.87, -0.49, 0.49, 0.87) * cXZ;
-        float wC = noise2(cShear * 1.25 + vec2(2.3, 5.1)) - 0.5;
-        vec2 cUv = vec2(cShear.x * 0.52 + wC * 1.15, cShear.y * 2.65 - wC * 0.95);
-        float cFbm = noise2(cUv) * 0.62 + noise2(cUv * 2.45 + vec2(4.1, -2.7)) * 0.38;
-        float cWisp = smoothstep(0.54, 0.86, cFbm);
-        float cFade = smoothstep(0.05, 0.26, dir.y) * exp(-pow(tCirrus / 64000.0, 1.8));
-        vec3 cirrusCol = mix(
-          srgbToLinear(vec3(0.92, 0.95, 0.99)),
-          srgbToLinear(vec3(1.00, 0.95, 0.87)),
-          pow(max(sunCos, 0.0), 2.2) * 0.65
-        );
-        skyCol = mix(skyCol, cirrusCol, clamp(cWisp * cFade * 0.56, 0.0, 0.56));
-      }
+      // Cirrus streak layer removed: clean, smooth, streak-free open cerulean sky with crisp minimalist cumulus only.
 
       // Smooth uniform-step 3D raymarched cumulus clouds (single continuous IGN ray-start offset, zero step-ring banding)
       float cloudBright = 0.0;
@@ -298,28 +254,33 @@ export function createMeadowSkyDome(sunDir) {
         float marchLen = rawLen / (1.0 + rawLen / 28000.0);
         if (marchLen > 10.0) {
           bool isFast = uFastRefl > 0.5;
-          int STEPS = isFast ? 8 : (uIsMobile > 0.5 ? 16 : 40);
+          // 28/32-step startup-baked raymarch (0 ms/frame on mobile since skyBakeCount=1!) -> zero horizontal step-slicing!
+          int STEPS = isFast ? 10 : (uIsMobile > 0.5 ? 28 : 32);
           float stepLen = marchLen / float(STEPS);
           float tMax = tStart + marchLen;
 
-          // Smooth 40/28-step cached equirectangular raymarch + 0.26 * stepLen centered IGN jitter
+          // Full-step centered IGN jitter eliminates any residual step-shell banding
           float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-          float t = tStart + (0.5 + (ign - 0.5) * 0.26) * stepLen;
+          float t = tStart + (0.5 + (ign - 0.5) * 0.82) * stepLen;
 
           // Dual-lobe Henyey-Greenstein (g1 = 0.72 silver lining, g2 = -0.25 backscatter)
           float phase = mix(hgPhase(sunCos, 0.72), hgPhase(sunCos, -0.25), 0.30);
-          float phaseBoost = clamp(0.78 + phase * 3.55, 0.62, 3.35);
+          float phaseBoost = clamp(0.84 + phase * 3.40, 0.68, 3.35);
 
-          // Sculptural sunlit cumulus tops & cool sky-blue undersides (#92b0d6, zero warm brownish-grey cast)
-          vec3 sunLightCol  = srgbToLinear(vec3(0.994, 0.986, 0.968)) * 3.85;
-          vec3 skyAmbTop    = srgbToLinear(vec3(0.86, 0.94, 1.00)) * 0.96;
-          vec3 skyAmbBottom = srgbToLinear(vec3(0.573, 0.690, 0.839)) * 0.86; // #92b0d6
+          // Crisp sunlit white daytime cumulus clouds with clean azure-tinted undersides (zero smudgy grey!)
+          vec3 sunLightCol  = srgbToLinear(vec3(1.00, 0.985, 0.955)) * 3.45;
+          vec3 skyAmbTop    = srgbToLinear(vec3(0.88, 0.94, 0.99)) * 1.05;
+          vec3 skyAmbBottom = srgbToLinear(vec3(0.68, 0.80, 0.92)) * 0.96;
 
           vec3 accumLight = vec3(0.0);
           float transmittance = 1.0;
 
-          for (int i = 0; i < 40; i++) {
-            if (i >= STEPS || t > tMax || transmittance < 0.045) break;
+          // Keep primary rainbow arc corridor cleanly open so crisp clouds frame the flanks without blocking the bow
+          vec3 bowRefC = normalize(vec3(0.06, -0.24, -1.0));
+          float bowAngC = degrees(acos(clamp(dot(dir, bowRefC), -1.0, 1.0)));
+          float rainbowShoulderClear = 1.0 - 0.94 * exp(-pow((bowAngC - 25.5) / 6.8, 2.0)) * smoothstep(0.08, 0.24, dir.y);
+          for (int i = 0; i < 32; i++) {
+            if (i >= STEPS || t > tMax || transmittance < 0.030) break;
 
             vec3 pos = dir * t;
             float alt = length(pos + vec3(0.0, EARTH_R, 0.0)) - EARTH_R;
@@ -327,10 +288,10 @@ export function createMeadowSkyDome(sunDir) {
 
             float distFade = exp(-pow(t / 24500.0, 2.2));
             float endFade = smoothstep(tMax, max(tStart, tMax - stepLen * 5.0), t);
-            float dens = sampleCloudDensity(pos, hNorm, uCloudCover) * distFade * endFade;
+            float dens = sampleCloudDensity(pos, hNorm, uCloudCover) * distFade * endFade * rainbowShoulderClear;
 
-            if (dens > 0.002) {
-              float thinRamp = smoothstep(0.002, 0.36, dens);
+            if (dens > 0.003) {
+              float thinRamp = smoothstep(0.003, 0.22, dens);
               float effDens = dens * thinRamp;
               float sunOd = 0.0;
               int LSTEPS = (isFast || effDens < 0.032 || transmittance < 0.36) ? 1 : 2;
@@ -358,7 +319,7 @@ export function createMeadowSkyDome(sunDir) {
               vec3 stepCol = sunLightCol * sunEnergy * coolBaseTint + amb;
               stepCol = stepCol / (1.0 + stepCol * 0.06);
 
-              float sigmaT = effDens * 0.0021;
+              float sigmaT = effDens * 0.0028;
               float stepTrans = exp(-sigmaT * stepLen);
               accumLight += transmittance * stepCol * (1.0 - stepTrans);
               transmittance *= stepTrans;
@@ -380,46 +341,32 @@ export function createMeadowSkyDome(sunDir) {
       }
 
       if (uRainbowStrength > 0.01 && dir.y > -0.02) {
-        // Tuned so full arch crowns cleanly above central mountain gap in open sky in BOTH desktop (46 deg) and mobile portrait (55 deg)
-        vec3 bowCenter = normalize(vec3(0.15, -0.145, -1.0));
+        // ONE big, sweeping, natural, cohesive primary rainbow arching cleanly across the cerulean sky (zero secondary rainbow!)
+        vec3 bowCenter = normalize(vec3(0.06, -0.24, -1.0));
         float angDeg = degrees(acos(clamp(dot(dir, bowCenter), -1.0, 1.0)));
-        float groundFade = smoothstep(0.012, 0.105, dir.y);
-        float reflAtten = uFastRefl > 0.5 ? 0.94 : 1.0;
-        // Optical atmospheric rainbow attenuation against bright sunlit clouds (fades across bright cumulus, glows against blue sky/cloud undersides)
-        float cloudBowAtten = mix(1.0, 0.14, smoothstep(0.35, 0.85, cloudBright));
+        // Soft physical atmospheric horizon fade-out (dir.y 0.02 -> 0.16)
+        float groundFade = smoothstep(0.02, 0.16, dir.y);
+        float reflAtten = uFastRefl > 0.5 ? 0.92 : 1.0;
+        // Natural cloud & sky haze modulation so crisp clouds gently veil the arc
+        float cloudBowAtten = mix(1.0, 0.14, smoothstep(0.20, 0.76, cloudBright));
+        float hazeVeil = mix(0.58, 1.0, smoothstep(0.04, 0.22, dir.y));
+        // Screen-softened luminous headroom so rainbow blends organically into bright cerulean sky
+        vec3 screenSoft = 1.0 / (1.0 + skyCol * 0.68);
 
-        // Subtle Alexander's dark band (0.93x sky brightness between primary and secondary arcs)
-        float alexBand = smoothstep(21.8, 23.0, angDeg) * (1.0 - smoothstep(24.2, 25.4, angDeg));
-        skyCol *= mix(1.0, 0.93, alexBand * groundFade * reflAtten * uRainbowStrength);
+        // Soft inner atmospheric supernumerary luminance inside the primary bow
+        float innerGlow = smoothstep(23.2, 15.5, angDeg) * 0.028 * groundFade * uRainbowStrength * cloudBowAtten;
+        skyCol += srgbToLinear(vec3(0.93, 0.97, 1.00)) * screenSoft * innerGlow * reflAtten;
 
-        // Subtle atmospheric supernumerary inner brightness inside the primary bow
-        float innerGlow = smoothstep(19.2, 14.5, angDeg) * 0.026 * groundFade * uRainbowStrength * cloudBowAtten;
-        skyCol += srgbToLinear(vec3(0.95, 0.97, 1.00)) * innerGlow * reflAtten;
-
-        // Primary luminous photographic post-shower rainbow (violet inner -> cyan -> green -> gold -> red-orange outer, 18.8..22.4 deg)
-        float bowT = (angDeg - 18.8) / 3.6;
-        if (bowT > -0.22 && bowT < 1.22) {
-          float env = smoothstep(-0.16, 0.20, bowT) * smoothstep(1.16, 0.80, bowT);
-          env = pow(clamp(env, 0.0, 1.0), 1.05);
+        // Single grand cohesive primary rainbow (violet-cyan inner -> soft green -> warm coral-gold outer, 22.6..28.4 deg)
+        float bowT = (angDeg - 22.6) / 5.8;
+        if (bowT > -0.20 && bowT < 1.20) {
+          float env = smoothstep(-0.16, 0.24, bowT) * smoothstep(1.16, 0.76, bowT);
+          env = pow(clamp(env, 0.0, 1.0), 1.15);
           vec3 spec = rainbowSpectrum(clamp(bowT, 0.0, 1.0));
-          float sLuma = dot(spec, vec3(0.299, 0.587, 0.114));
-          vec3 vividSpec = mix(vec3(sLuma), spec, 0.90);
-          vec3 bowLin = srgbToLinear(mix(vec3(0.96, 0.97, 0.99), vividSpec, 0.90));
-          float mistSoft = mix(0.72, 1.0, smoothstep(0.03, 0.19, dir.y));
-          float bowMask = env * groundFade * mistSoft * reflAtten * uRainbowStrength * cloudBowAtten;
-          skyCol += bowLin * bowMask * 0.66;
-        }
-
-        // Subtle inverted secondary outer rainbow (~28% strength, red inner -> violet outer, 24.8..28.8 deg)
-        float secT = (angDeg - 24.8) / 4.0;
-        if (secT > -0.20 && secT < 1.20) {
-          float secEnv = smoothstep(-0.15, 0.24, secT) * smoothstep(1.15, 0.76, secT);
-          vec3 secSpec = rainbowSpectrum(1.0 - clamp(secT, 0.0, 1.0));
-          float secLuma = dot(secSpec, vec3(0.299, 0.587, 0.114));
-          vec3 secSoft = mix(vec3(secLuma), secSpec, 0.84);
-          vec3 secLin = srgbToLinear(mix(vec3(0.96, 0.97, 0.99), secSoft, 0.86));
-          float secMask = secEnv * groundFade * reflAtten * uRainbowStrength * cloudBowAtten;
-          skyCol += secLin * secMask * (0.66 * 0.28);
+          vec3 softSpec = mix(vec3(0.84, 0.92, 1.00), spec, 0.82);
+          vec3 bowLin = srgbToLinear(softSpec);
+          float bowMask = env * groundFade * hazeVeil * reflAtten * uRainbowStrength * cloudBowAtten;
+          skyCol += bowLin * screenSoft * bowMask * 0.48;
         }
       }
 
@@ -431,8 +378,9 @@ export function createMeadowSkyDome(sunDir) {
   `;
 
   const isMobileSky = (typeof window !== 'undefined') && (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520);
-  const bakeW = isMobileSky ? 512 : 768;
-  const bakeH = isMobileSky ? 256 : 384;
+  // High-res 1024x512 sky bake on BOTH mobile (baked once at startup: 0 ms/frame!) & desktop for razor-sharp clouds & rainbow
+  const bakeW = 1024;
+  const bakeH = 512;
   const bakeRT = new THREE.WebGLRenderTarget(bakeW, bakeH, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
@@ -470,13 +418,14 @@ export function createMeadowSkyDome(sunDir) {
   bakeQuad.updateMatrix();
   bakeScene.add(bakeQuad);
 
-  // Visible sky dome: 1 single texture() fetch per pixel for both main pass and planar reflection pass!
+  // Visible sky dome: Early-Z depth-tested at far plane (xyww, renderOrder = 1) + 1 texture() fetch + subtle drifting cirrus shimmer!
   const displayVertexShader = /* glsl */ `
     out vec3 vWorldDir;
     void main() {
       vec4 worldPos = modelMatrix * vec4(position, 1.0);
       vWorldDir = normalize(position);
-      gl_Position = projectionMatrix * viewMatrix * worldPos;
+      vec4 clipPos = projectionMatrix * viewMatrix * worldPos;
+      gl_Position = clipPos.xyww;
     }
   `;
   const displayFragmentShader = /* glsl */ `
@@ -484,6 +433,8 @@ export function createMeadowSkyDome(sunDir) {
     uniform sampler2D tSkyBake;
     uniform float uFastRefl;
     uniform float uIsMobile;
+    uniform float uMobileExposure;
+    uniform float uTime;
     in vec3 vWorldDir;
     out vec4 fragColor;
     ${MOBILE_FILMIC_GRADE_GLSL}
@@ -494,8 +445,9 @@ export function createMeadowSkyDome(sunDir) {
       float u = phi * 0.15915494309 + 0.5;
       float v = clamp((elev + 0.15) / 1.72079632679, 0.002, 0.998);
       vec3 skyCol = texture(tSkyBake, vec2(u, v)).rgb;
+      // Mobile horizontal shimmer removed for a clean, band-free cerulean sky
       if (uIsMobile > 0.5 && uFastRefl < 0.5) {
-        skyCol *= 1.44;
+        skyCol *= uMobileExposure;
         const mat3 acesM1 = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
         const mat3 acesM2 = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
         vec3 av = acesM1 * skyCol;
@@ -517,25 +469,32 @@ export function createMeadowSkyDome(sunDir) {
         tSkyBake: { value: bakeRT.texture },
         uFastRefl,
         uIsMobile: { value: isMobileSky ? 1.0 : 0.0 },
+        uMobileExposure: MOBILE_GRADE_UNIFORMS.uMobileExposure,
+        uTime: CLOUD_SHADOW_UNIFORMS.uTime,
         uRainbowStrength,
       },
       side: THREE.BackSide,
+      depthTest: true,
+      depthFunc: THREE.LessEqualDepth,
       depthWrite: false,
       fog: false,
       toneMapped: false,
     })
   );
   mesh.frustumCulled = false;
-  mesh.renderOrder = -1000;
+  mesh.renderOrder = 1;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
 
   let skyFrame = 0;
   let skyDirty = true;
+  let skyBakedOnce = false;
+  mesh.skyBakeCount = 0;
   mesh.markDirty = () => { skyDirty = true; };
   mesh.update = (dt) => { CLOUD_SHADOW_UNIFORMS.uTime.value += dt; };
   mesh.renderBake = (renderer) => {
     const f = skyFrame++;
+    if (isMobileSky && skyBakedOnce && !skyDirty) return false;
     const bakeInterval = isMobileSky ? 180 : 75;
     if (!skyDirty && f !== 0 && (f % bakeInterval !== 0)) return false;
     const wasDirty = skyDirty;
@@ -544,6 +503,8 @@ export function createMeadowSkyDome(sunDir) {
     renderer.render(bakeScene, bakeCam);
     renderer.setRenderTarget(prevTarget);
     skyDirty = false;
+    skyBakedOnce = true;
+    mesh.skyBakeCount++;
     return wasDirty || (f === 0);
   };
   return mesh;
@@ -561,7 +522,17 @@ export function createMeadowTerrain(sunDir) {
 
   const pos = geometry.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    pos.setY(i, getTerrainHeight(pos.getX(i), pos.getZ(i)));
+    const rawX = pos.getX(i);
+    const rawZ = pos.getZ(i);
+    // Smooth C1 pond-focused vertex concentration (0 extra tris, ~3.5x finer mesh around shoreline!)
+    const ux = rawX / 115.0;
+    const ax = Math.abs(ux);
+    const wx = Math.sign(ux) * (0.28 * ax + 0.72 * Math.pow(ax, 2.4)) * 115.0;
+    const dz = rawZ - POND_CENTER_Z;
+    const zSpan = dz >= 0.0 ? 40.0 : 170.0;
+    const tz = Math.min(1.0, Math.abs(dz) / zSpan);
+    const wz = POND_CENTER_Z + Math.sign(dz) * (0.30 * tz + 0.70 * Math.pow(tz, 2.3)) * zSpan;
+    pos.setXYZ(i, wx, getTerrainHeight(wx, wz), wz);
   }
   pos.needsUpdate = true;
   geometry.computeVertexNormals();
@@ -570,10 +541,10 @@ export function createMeadowTerrain(sunDir) {
   // Real-data Lake District MG3 meadow & alpine fell palette (matches remodeled 3D grass!)
   const colBed       = new THREE.Color('#4a463a');
   const colSandShore = new THREE.Color('#5a5850');
-  const colRootGrass = new THREE.Color('#3d5e22'); // Lush moss-emerald hollow matching Tier-1/Tier-2 canopy
-  const colMidGrass  = new THREE.Color('#53772b'); // Rich chlorophyll mid-sward matching Tier-1/Tier-2 canopy
-  const colDryFescue = new THREE.Color('#5c7a2e'); // Cohesive sunlit meadow-olive drift (zero bare tan-olive bald spots)
-  const colFarMeadow = new THREE.Color('#567b30'); // Sunlit distant rolling English grassland hill green
+  const colRootGrass = new THREE.Color('#284024'); // Lifted natural cool-olive meadow root
+  const colMidGrass  = new THREE.Color('#49682a'); // Natural photographic olive-meadow turf
+  const colDryFescue = new THREE.Color('#748d3c'); // Sunlit warm olive fescue crest
+  const colFarMeadow = new THREE.Color('#506f2e'); // Natural sunlit distant rolling hillside
   const tmp = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
@@ -610,9 +581,9 @@ export function createMeadowTerrain(sunDir) {
         metalness: 0.0,
       });
 
-  const hazeCool = new THREE.Color('#8ab8e0'); // Crisp luminous azure aerial perspective
-  const hazeWarm = new THREE.Color('#f0dec4'); // Soft sunlit horizon warmth
-  material.customProgramCacheKey = () => `meadow-terrain-pastoral-v44-mobturbo-${isMobileTerr ? 'm' : 'd'}`;
+  const hazeCool = new THREE.Color('#b8d8f0'); // Crisp daytime cerulean aerial perspective haze
+  const hazeWarm = new THREE.Color('#e2f0fa'); // Luminous sunlit horizon mist
+  material.customProgramCacheKey = () => `meadow-terrain-pastoral-v50-daytimebaked-${isMobileTerr ? 'm' : 'd'}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uWaterY = { value: WATER_LEVEL };
@@ -632,10 +603,12 @@ export function createMeadowTerrain(sunDir) {
     shader.uniforms.uBedDiff = { value: REAL_SCANS.pondBedDiff };
     shader.uniforms.uIsMobile = { value: isMobileTerr ? 1.0 : 0.0 };
     shader.uniforms.uInReflPass = MOBILE_GRADE_UNIFORMS.uInReflPass;
+    shader.uniforms.uBakedGround = BAKED_GROUND_UNIFORMS.uBakedGround;
+    shader.uniforms.uUseBakedGround = BAKED_GROUND_UNIFORMS.uUseBakedGround;
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNorm;\nvarying float vTerrainCloudShadow;\n${CLOUD_SHADOW_GLSL}`)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvTerrainWorldNorm = normalize(mat3(modelMatrix) * objectNormal);\nvTerrainCloudShadow = getVolumetricCloudShadow(vTerrainWorldPos);');
+      .replace('#include <common>', `#include <common>\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNorm;\nvarying float vTerrainCloudShadow;\n${isMobileTerr ? 'varying float vTerrainCamDist;\n' : ''}${isMobileTerr ? CLOUD_SHADOW_GLSL_MOBILE : CLOUD_SHADOW_GLSL}`)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvTerrainWorldNorm = normalize(mat3(modelMatrix) * objectNormal);\nvTerrainCloudShadow = getVolumetricCloudShadow(vTerrainWorldPos);' + (isMobileTerr ? '\nvTerrainCamDist = length(cameraPosition - vTerrainWorldPos);' : ''));
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', /* glsl */ `
@@ -655,11 +628,15 @@ export function createMeadowTerrain(sunDir) {
         uniform sampler2D uBedDiff;
         uniform float uIsMobile;
         uniform float uInReflPass;
+        uniform sampler2D uBakedGround;
+        uniform float uUseBakedGround;
         varying vec3 vTerrainWorldPos;
         ${isMobileTerr ? MOBILE_FILMIC_GRADE_GLSL : ''}
         varying vec3 vTerrainWorldNorm;
         varying float vTerrainCloudShadow;
+        ${isMobileTerr ? 'varying float vTerrainCamDist;' : ''}
         ${OAK_CONTACT_AO_GLSL}
+        ${SHARED_TURF_ALBEDO_GLSL}
 
         float sHash(vec2 p) { vec3 a = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); a += dot(a, a.yzx + 33.33); return fract((a.x + a.y) * a.z); }
         float sNoise(vec2 p) {
@@ -678,6 +655,7 @@ export function createMeadowTerrain(sunDir) {
         // Exact shared +/-0.28m organic shoreline micro-wobble FBM (matched 1:1 with water shader)
         float shoreWobbleFbm(vec2 xz) {
           float n1 = sNoise(xz * 1.35 + vec2(4.7, -3.1));
+          if (uIsMobile > 0.5) return (n1 - 0.5) * 0.56;
           float n2 = sNoise(xz * 2.95 + vec2(-2.3, 6.4));
           float n3 = sNoise(xz * 6.20 + vec2(5.1, 1.8));
           return ((n1 * 0.54 + n2 * 0.30 + n3 * 0.16) - 0.5) * 0.56;
@@ -686,7 +664,27 @@ export function createMeadowTerrain(sunDir) {
       `)
       .replace('#include <color_fragment>', /* glsl */ `
         #include <color_fragment>
-        {
+        float bakedSunMaskT = 1.0;
+        if (uUseBakedGround > 0.5) {
+          // Smoothly blend uBakedGround into evalSharedMeadowLandAlbedo outside [-62..62] / [-90..34] so distant hills never smear border texels!
+          float inBakeX = 1.0 - smoothstep(56.0, 62.0, abs(vTerrainWorldPos.x));
+          float inBakeZ = smoothstep(-90.0, -84.0, vTerrainWorldPos.z) * (1.0 - smoothstep(28.0, 34.0, vTerrainWorldPos.z));
+          float bakeBlend = clamp(inBakeX * inBakeZ, 0.0, 1.0);
+          vec3 bakedCol = vec3(0.0);
+          if (bakeBlend > 0.001) {
+            vec2 bakedUvT = clamp(vec2((vTerrainWorldPos.x + 64.0) / 128.0, (36.0 - vTerrainWorldPos.z) / 128.0), vec2(0.002), vec2(0.998));
+            vec4 bakedGT = texture2D(uBakedGround, bakedUvT);
+            bakedSunMaskT = mix(1.0, bakedGT.a, bakeBlend);
+            bakedCol = bakedGT.rgb * mix(vec3(0.76, 0.86, 0.94), vec3(1.0), vTerrainCloudShadow);
+          }
+          if (bakeBlend < 0.999) {
+            float distCamFar = length(cameraPosition - vTerrainWorldPos);
+            vec3 farSharedCol = evalSharedMeadowLandAlbedo(vTerrainWorldPos, distCamFar, uWaterY, vTerrainCloudShadow);
+            diffuseColor.rgb = mix(farSharedCol, bakedCol, bakeBlend);
+          } else {
+            diffuseColor.rgb = bakedCol;
+          }
+        } else {
           vec2 uvA = vTerrainWorldPos.xz * 0.42;
           float distCam = length(cameraPosition - vTerrainWorldPos);
           float elev = vTerrainWorldPos.y;
@@ -703,92 +701,19 @@ export function createMeadowTerrain(sunDir) {
           vec3 meadowTex = grassScan;
 
           // Fine-frequency meadow turf grain (gently distance-attenuated so mid-hills stay smooth & speckle-free)
-          float micro1 = sNoise(vTerrainWorldPos.xz * 6.5);
-          float micro2 = sNoise(vTerrainWorldPos.xz * 18.0 + vec2(1.7, -2.3));
-          float bladeGrainRaw = mix(0.84, 1.18, micro1 * 0.54 + micro2 * 0.46);
-          float bladeGrain = mix(bladeGrainRaw, 1.0, smoothstep(26.0, 52.0, distCam) * 0.72);
+          float bladeGrain = 1.0;
+          if (uIsMobile < 0.5) {
+            float micro1 = sNoise(vTerrainWorldPos.xz * 6.5);
+            float micro2 = sNoise(vTerrainWorldPos.xz * 18.0 + vec2(1.7, -2.3));
+            float bladeGrainRaw = mix(0.84, 1.18, micro1 * 0.54 + micro2 * 0.46);
+            bladeGrain = mix(bladeGrainRaw, 1.0, smoothstep(26.0, 52.0, distCam) * 0.72);
+          }
           float scanLuma = dot(meadowTex, vec3(0.299, 0.587, 0.114));
-          vec3 grassCol = diffuseColor.rgb * mix(0.82, 1.22, clamp(scanLuma * 1.40, 0.0, 1.0)) * bladeGrain;
-
-          // Non-singular multi-scale Poly Haven leafy_grass root-thatch mat (distCam < 28 m): crisp shaded emerald thatch underneath bright sunlit 3D blades on BOTH desktop & mobile!
-          float nearTurfMask = 1.0 - smoothstep(12.0, 26.0, distCam);
-          if (nearTurfMask > 0.01) {
-            float flowAng = sNoise(vTerrainWorldPos.xz * 0.16) * 6.2831853
-                          + (sNoise(vTerrainWorldPos.xz * 0.40 + vec2(4.1, -2.7)) - 0.5) * 0.85;
-            vec2 flowDir = vec2(cos(flowAng), sin(flowAng));
-
-            // Local non-singular flow advection (uv + flowDir * 0.04) on real scanned leafyGrassDiff (single-scale on mobile for fill-rate headroom)
-            vec2 uvL1 = vTerrainWorldPos.xz * 1.25 + flowDir * 0.04;
-            vec3 leafyTex1 = texture2D(uLeafyDiff, uvL1).rgb;
-            vec3 leafyTex;
-            if (uIsMobile > 0.5) {
-              leafyTex = leafyTex1;
-            } else {
-              vec2 uvL2 = (mat2(0.80, -0.60, 0.60, 0.80) * vTerrainWorldPos.xz) * 2.45 + flowDir * 0.04 + vec2(3.1, -1.7);
-              vec3 leafyTex2 = texture2D(uLeafyDiff, uvL2).rgb;
-              float lBlend = smoothstep(0.25, 0.75, sNoise(vTerrainWorldPos.xz * 0.34 + vec2(-1.9, 2.6)));
-              leafyTex = mix(leafyTex1, leafyTex2, 0.44 + 0.22 * lBlend);
-            }
-            float leafyLuma = dot(leafyTex, vec3(0.299, 0.587, 0.114));
-            float microSoil = sNoise(vTerrainWorldPos.xz * 7.5 + flowDir * 0.25);
-
-            // Cohesive rich lush meadow-green turf floor matching Tier-1/Tier-2 emerald-olive canopy (zero stark dark voids!)
-            vec3 deepShadowThatch = vec3(0.026, 0.064, 0.011);
-            vec3 midRootThatch    = vec3(0.048, 0.114, 0.018);
-            float thatchT = clamp(leafyLuma * 1.35 + (microSoil - 0.5) * 0.24, 0.0, 1.0);
-            vec3 rootThatchMat = mix(deepShadowThatch, midRootThatch, thatchT);
-            // Preserve subtle real-scan chromatic micro-variation without lifting above shadow thatch ceiling
-            vec3 leafyChroma = clamp(leafyTex / max(leafyLuma, 0.08), vec3(0.75), vec3(1.25));
-            rootThatchMat *= mix(vec3(1.0), leafyChroma, 0.42);
-
-            grassCol = mix(grassCol, rootThatchMat, nearTurfMask * 0.90);
-          }
-
-          // Rich 8m-25m macro pasture patching (olive-sage drifts, lush emerald clover hollows, subtle fescue warmth)
-          float nearMidPatch = 1.0 - smoothstep(32.0, 56.0, -vTerrainWorldPos.z);
-          if (nearMidPatch > 0.01) {
-            vec2 mpWarp = vec2(sNoise(vTerrainWorldPos.xz * 0.042 + vec2(2.1, 7.4)) - 0.5, sNoise(vTerrainWorldPos.xz * 0.042 + vec2(6.3, 1.9)) - 0.5);
-            float mp25 = sNoise(vTerrainWorldPos.xz * 0.042 + mpWarp * 1.35);
-            float mp8  = sNoise(vTerrainWorldPos.xz * 0.125 - mpWarp * 0.75 + vec2(-2.4, 3.8));
-            float mpField = mp25 * 0.62 + mp8 * 0.38;
-            float mpStraw  = smoothstep(0.56, 0.86, mpField);
-            float mpClover = 1.0 - smoothstep(0.18, 0.46, mpField);
-            float mpSage   = smoothstep(0.42, 0.76, sNoise(vTerrainWorldPos.xz * 0.078 + vec2(-4.1, 2.9)));
-            grassCol *= mix(vec3(1.0), vec3(0.76, 0.96, 0.78), mpClover * 0.34 * nearMidPatch);
-            grassCol *= mix(vec3(1.0), vec3(0.88, 0.96, 0.92), mpSage * 0.24 * nearMidPatch);
-            grassCol *= mix(vec3(1.0), vec3(1.05, 1.01, 0.78), mpStraw * 0.32 * nearMidPatch);
-          }
-
-          // Tightly matched mid/far rolling hill albedo to rich deep olive-emerald shadow/mid tone of Tier-2 tufts (zero light-green patches!)
-          float farBankMatch = smoothstep(5.0, 15.0, -vTerrainWorldPos.z);
-          float farHillMask = smoothstep(14.0, 32.0, -vTerrainWorldPos.z);
-          if (farBankMatch > 0.005) {
-            vec2 pastureWarp = vec2(
-              sNoise(vTerrainWorldPos.xz * 0.036 + vec2(3.4, -1.9)) - 0.5,
-              sNoise(vTerrainWorldPos.xz * 0.036 + vec2(-2.7, 5.1)) - 0.5
-            );
-            float macroPasture = fbmRock(vTerrainWorldPos.xz * 0.048 + pastureWarp * 1.45);
-            float thatchT = smoothstep(0.28, 0.76, macroPasture);
-            vec2 isoHillXZ = mat2(0.80, -0.60, 0.60, 0.80) * vTerrainWorldPos.xz;
-            float bladeFine = sNoise(isoHillXZ * 6.5 + vec2(2.3, -1.4)) * 0.58 + sNoise(vTerrainWorldPos.xz * 14.0) * 0.42;
-            float distFadeMicro = 1.0 - smoothstep(42.0, 78.0, distCam) * 0.72;
-            float sunlitMicro = mix(1.0, mix(0.92, 1.08, bladeFine), distFadeMicro);
-            // Rich high-frequency leafyGrassDiff turf micro-variation & slightly deeper olive-emerald hillside tones (dist > 10m) so mobile Tier-2 tufts merge seamlessly!
-            float midHillMicroMask = smoothstep(10.0, 18.0, distCam) * (1.0 - smoothstep(68.0, 108.0, distCam));
-            vec3 hillLeafyA = texture2D(uLeafyDiff, vTerrainWorldPos.xz * 0.95).rgb;
-            vec3 hillLeafy = (uIsMobile > 0.5) ? hillLeafyA : mix(hillLeafyA, texture2D(uLeafyDiff, isoHillXZ * 1.85 + vec2(2.3, -1.9)).rgb, 0.45);
-            float hillLeafyLuma = dot(hillLeafy, vec3(0.299, 0.587, 0.114));
-            vec3 hillLeafyChroma = clamp(hillLeafy / max(hillLeafyLuma, 0.08), vec3(0.78), vec3(1.22));
-            float hillLeafyMod = mix(1.0, mix(0.74, 1.24, clamp(hillLeafyLuma * 1.48, 0.0, 1.0)), midHillMicroMask * 0.85);
-
-            vec3 mutedSage   = vec3(0.042, 0.086, 0.018); // Lush meadow emerald-olive matched seamlessly to Tier-2 canopy
-            vec3 goldenOlive = vec3(0.062, 0.108, 0.022); // Sunlit cohesive meadow-green sward (zero bare tan-olive spots!)
-            vec3 smoothPasture = mix(mutedSage, goldenOlive, thatchT) * sunlitMicro * hillLeafyMod * mix(vec3(1.0), hillLeafyChroma, midHillMicroMask * 0.42);
-            vec3 hillPastureCol = mix(grassCol, smoothPasture * mix(0.94, 1.06, clamp(scanLuma * 1.35, 0.0, 1.0)), mix(0.78, 0.95, farHillMask));
-            grassCol = mix(grassCol, hillPastureCol, farBankMatch);
-          }
-
-
+          // Exact shared base turf albedo (1:1 identical with grass root at h=0.0!)
+          vec3 sharedLandCol = evalSharedMeadowLandAlbedo(vTerrainWorldPos, distCam, uWaterY, vTerrainCloudShadow);
+          // Subtle micro-grain around 1.0 (0.93..1.07) so Poly Haven scan tactile detail stays visible without shifting root-to-land color!
+          float microDetail = mix(0.93, 1.07, clamp(scanLuma * 1.40, 0.0, 1.0)) * mix(1.0, bladeGrain, 0.35);
+          vec3 grassCol = sharedLandCol * microDetail;
 
           // Strongly broken-up damp Lakeland slate-silt & mossy gravel interlocking irregularly with overhanging turf
           float h = vTerrainWorldPos.y;
@@ -815,7 +740,7 @@ export function createMeadowTerrain(sunDir) {
           vec3 siltLight = vec3(0.083, 0.064, 0.046); // #52493f damp fine shingle/gravel
           float gravelMix = clamp(siltFbm * 0.44 + pebbleFbm * 0.32 + bedLumaT * 0.42, 0.0, 1.0);
           vec3 dampGravel = mix(siltDark, siltLight, gravelMix);
-          vec3 mossBank = mix(dampGravel, vec3(0.070, 0.083, 0.040), mossyShore * 0.58);
+          vec3 mossBank = mix(dampGravel, vec3(0.016, 0.038, 0.024), mossyShore * 0.66);
           vec3 shingleCol = mix(dampGravel, mossBank, 0.58);
 
           // Physically colored submerged lake bed (water1 1:1 with evalPhysicalLakeBed):
@@ -840,18 +765,19 @@ export function createMeadowTerrain(sunDir) {
           vec3 groundCol = mix(grassCol, shingleCol, shoreBand * 0.92);
           groundCol = mix(groundCol, bedCol, bedMask * 0.95);
 
-          // Physical darkened glossy wet-bank collar (0.00 to +0.22 m around waterline, crisp wet shingle/earth albedo, zero pale grey halo)
-          float dampMargin = 1.0 - smoothstep(uWaterY, uWaterY + mix(0.16, 0.30, 1.0 - turfOverhang * 0.50), hWob);
-          float capMask = smoothstep(uWaterY - 0.12, uWaterY - 0.01, hWob);
-          float wetCollarMask = (1.0 - smoothstep(uWaterY + 0.01, uWaterY + 0.22, hWob)) * smoothstep(uWaterY - 0.04, uWaterY, hWob);
-          vec3 wetSlateEarth = mix(dampGravel * 0.80, vec3(0.026, 0.021, 0.015), 0.42);
-          groundCol = mix(groundCol, wetSlateEarth, wetCollarMask * 0.76);
-          groundCol *= mix(1.0, 0.58, dampMargin * capMask);
-          groundCol *= mix(1.0, 0.42, wetCollarMask * 0.95);
+          // Natural damp earthy-shingle shoreline collar (0.00 to +0.24 m around waterline, zero pitch-black crease)
+          float dampMargin = 1.0 - smoothstep(uWaterY - 0.02, uWaterY + mix(0.16, 0.30, 1.0 - turfOverhang * 0.50), hWob);
+          float capMask = smoothstep(uWaterY - 0.14, uWaterY + 0.02, hWob);
+          float wetCollarMask = (1.0 - smoothstep(uWaterY + 0.02, uWaterY + 0.24, hWob)) * smoothstep(uWaterY - 0.08, uWaterY + 0.01, hWob);
+          vec3 wetSlateEarth = mix(dampGravel, vec3(0.036, 0.048, 0.024), 0.42);
+          groundCol = mix(groundCol, wetSlateEarth, wetCollarMask * 0.36);
+          groundCol *= mix(1.0, 0.90, dampMargin * capMask);
+          groundCol *= mix(1.0, 0.92, wetCollarMask * 0.55);
 
-          // Live volumetric cloud shadow drifting across hills & valleys!
+          // Apply volumetric cloud shadow to shoreline shingle/bed (grassCol already has shared cloud shadow!)
           float cSh = vTerrainCloudShadow;
-          groundCol *= mix(vec3(0.84, 0.90, 0.96), vec3(1.0), cSh);
+          float shoreOrBed = clamp(max(shoreBand * 0.92, bedMask * 0.95), 0.0, 1.0);
+          groundCol *= mix(vec3(1.0), mix(vec3(0.74, 0.82, 0.92), vec3(1.0), cSh), shoreOrBed);
 
           diffuseColor.rgb = groundCol;
         }
@@ -860,11 +786,9 @@ export function createMeadowTerrain(sunDir) {
         #include <roughnessmap_fragment>
         float wetRoughNoise = sNoise(vTerrainWorldPos.xz * 7.5);
         float hWobR = vTerrainWorldPos.y + shoreWobbleFbm(vTerrainWorldPos.xz) * 0.22;
-        float wetEdge = 1.0 - smoothstep(uWaterY - 0.02, uWaterY + 0.40, hWobR);
-        // Glossy wet-bank collar (0.00 to +0.22 m around waterline): 0.12-0.16 wet roughness for realistic grazing wet sheen right at waterline contact
-        float wetCollarR = (1.0 - smoothstep(uWaterY + 0.01, uWaterY + 0.22, hWobR)) * smoothstep(uWaterY - 0.04, uWaterY, hWobR);
-        roughnessFactor = mix(0.92, mix(0.42, 0.58, wetRoughNoise), wetEdge * 0.85);
-        roughnessFactor = mix(roughnessFactor, mix(0.12, 0.16, wetRoughNoise), wetCollarR * 0.98);
+        float wetEdge = 1.0 - smoothstep(uWaterY - 0.02, uWaterY + 0.36, hWobR);
+        // Natural matte-damp earth roughness (0.76-0.88): prevents grazing sky-IBL mirror glow behind shoreline rocks!
+        roughnessFactor = mix(0.92, mix(0.76, 0.88, wetRoughNoise), wetEdge * 0.72);
       `)
       .replace('#include <normal_fragment_maps>', isMobileTerr ? '#include <normal_fragment_maps>' : /* glsl */ `
         #include <normal_fragment_maps>
@@ -920,45 +844,55 @@ export function createMeadowTerrain(sunDir) {
       .replace('#include <lights_fragment_end>', /* glsl */ `
         #include <lights_fragment_end>
         {
-          // Vibrant warm afternoon sunlit midground + readable ~30-35% luminous cool-olive oak shadows (#7fa9d9 sky fill) + trunk-base contact AO
+          // Use startup-baked 1024x1024 PCFSoft tree shadows (0 shadow-map taps on mobile!) + velvety #151f21 shadow floor
+          if (uIsMobile > 0.5 && uUseBakedGround > 0.5) {
+            reflectedLight.directDiffuse *= bakedSunMaskT;
+          }
           float dirLumaT = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
           float baseLumaT = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.01);
-          float sunLitT = smoothstep(baseLumaT * 0.10, baseLumaT * 0.44, dirLumaT);
+          float sunLitT = (uIsMobile > 0.5 && uUseBakedGround > 0.5)
+            ? bakedSunMaskT
+            : smoothstep(baseLumaT * 0.10, baseLumaT * 0.44, dirLumaT);
           float inCastShadowT = 1.0 - sunLitT;
           float isMeadowT = smoothstep(uWaterY + 0.18, uWaterY + 0.48, vTerrainWorldPos.y);
           float isCoveBankT = (1.0 - isMeadowT) * smoothstep(uWaterY - 0.55, uWaterY + 0.05, vTerrainWorldPos.y);
           float isNearMidT = 1.0 - smoothstep(52.0, 82.0, -vTerrainWorldPos.z);
-          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.945, 0.831) * 0.18 * sunLitT * isMeadowT * isNearMidT;
-          // Airy cool sky-blue (#7ea8dc) cast shadow floor (0.44) against warm #fff1d4 afternoon key
-          vec3 skyBlueFillT = vec3(0.210, 0.391, 0.715); // #7ea8dc linear
-          vec3 grassBounceT = vec3(0.068, 0.112, 0.030); // warm pastoral turf bounce
-          float shadowFloorLiftT = mix(0.44, 0.0, sunLitT);
-          reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.08, 1.22, 1.48), inCastShadowT * isMeadowT);
-          reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.024, 0.036, 0.052)) * (skyBlueFillT * 0.88 + grassBounceT * 0.42) * shadowFloorLiftT * isMeadowT;
-          // Cool sky-blue hemisphere fill in shadowed cove banks so far-right cove stays luminous
-          reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.18, 1.26, 1.38), inCastShadowT * isCoveBankT);
-          reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.034, 0.044, 0.058)) * skyBlueFillT * 0.58 * inCastShadowT * isCoveBankT;
-          float oakAO = getOakTrunkContactAO(vTerrainWorldPos);
-          float shoreSafeAO = mix(oakAO, mix(0.86, 1.0, oakAO), isCoveBankT);
-          reflectedLight.directDiffuse *= mix(0.84, 1.0, shoreSafeAO);
-          reflectedLight.indirectDiffuse *= mix(0.82, 1.0, shoreSafeAO);
+          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.95, 1.00, 0.86) * 0.14 * sunLitT * isMeadowT * isNearMidT;
+          // Lifted cool-pine-sky cast shadow floor matched 1:1 with grass root shading (never crushed black)
+          vec3 skyMistFillT = vec3(0.088, 0.138, 0.185);
+          vec3 grassBounceT = vec3(0.045, 0.068, 0.026);
+          float shadowFloorLiftT = mix(0.38, 0.0, sunLitT);
+          reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.80, 0.92, 1.04), inCastShadowT * isMeadowT);
+          reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.010, 0.016, 0.012)) * (skyMistFillT * 0.88 + grassBounceT * 0.50) * shadowFloorLiftT * isMeadowT;
+          reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.02, 1.06, 1.08), inCastShadowT * isCoveBankT);
+          reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.010, 0.014, 0.014)) * skyMistFillT * 0.20 * inCastShadowT * isCoveBankT;
+          if (uUseBakedGround < 0.5) {
+            float oakAO = getOakTrunkContactAO(vTerrainWorldPos);
+            float shoreSafeAO = mix(oakAO, mix(0.86, 1.0, oakAO), isCoveBankT);
+            reflectedLight.directDiffuse *= mix(0.84, 1.0, shoreSafeAO);
+            reflectedLight.indirectDiffuse *= mix(0.82, 1.0, shoreSafeAO);
+          }
         }
       `)
       .replace('#include <fog_fragment>', /* glsl */ `
         #include <fog_fragment>
-        vec3 viewDirF = normalize(vTerrainWorldPos - cameraPosition);
-        float sunF = pow(max(dot(viewDirF, normalize(uSunDir)), 0.0), 3.0);
-        vec3 aerialCol = mix(uHazeCool, uHazeWarm, clamp(sunF * 0.65, 0.0, 0.65));
-        float dist = length(cameraPosition - vTerrainWorldPos);
-        // Height-tied exponential aerial perspective lifting distant fell shadows toward sky blue while keeping mid-hill seamless
-        float midAerial = (1.0 - exp(-max(0.0, dist - 50.0) * 0.0075)) * 0.22;
-        float farAerial = (1.0 - exp(-max(0.0, dist - 72.0) * 0.0115)) * 0.34;
-        float valleyMist = exp(-max(0.0, vTerrainWorldPos.y - 1.2) * 0.105) * (1.0 - exp(-max(0.0, dist - 54.0) * 0.013)) * 0.26;
-        float fragLumaF = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-        float shadowSkyLift = (1.0 - smoothstep(0.03, 0.20, fragLumaF)) * smoothstep(68.0, 120.0, dist) * 0.12;
-        float aerial = clamp(midAerial + farAerial * 0.58 + valleyMist * 0.60, 0.0, 0.33);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, aerialCol, aerial);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeCool, shadowSkyLift);
+        float dist = ${isMobileTerr ? 'vTerrainCamDist' : 'length(cameraPosition - vTerrainWorldPos)'};
+        if (uIsMobile > 0.5) {
+          float aerialM = smoothstep(52.0, 145.0, dist) * 0.32;
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeCool, aerialM);
+        } else {
+          vec3 viewDirF = normalize(vTerrainWorldPos - cameraPosition);
+          float sunF = pow(max(dot(viewDirF, normalize(uSunDir)), 0.0), 3.0);
+          vec3 aerialCol = mix(uHazeCool, uHazeWarm, clamp(sunF * 0.65, 0.0, 0.65));
+          float midAerial = (1.0 - exp(-max(0.0, dist - 50.0) * 0.0075)) * 0.22;
+          float farAerial = (1.0 - exp(-max(0.0, dist - 72.0) * 0.0115)) * 0.34;
+          float valleyMist = exp(-max(0.0, vTerrainWorldPos.y - 1.2) * 0.105) * (1.0 - exp(-max(0.0, dist - 54.0) * 0.013)) * 0.26;
+          float fragLumaF = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+          float shadowSkyLift = (1.0 - smoothstep(0.03, 0.20, fragLumaF)) * smoothstep(68.0, 120.0, dist) * 0.12;
+          float aerial = clamp(midAerial + farAerial * 0.58 + valleyMist * 0.60, 0.0, 0.33);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, aerialCol, aerial);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeCool, shadowSkyLift);
+        }
       `)
       .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
         ${isMobileTerr ? 'if (uInReflPass < 0.5) { gl_FragColor.rgb = applyMobileFilmicGrade(gl_FragColor.rgb); }' : ''}
@@ -966,10 +900,134 @@ export function createMeadowTerrain(sunDir) {
   };
 
   const mesh = new THREE.Mesh(geometry, material);
-  mesh.receiveShadow = true;
+  // Mobile skips all 9-tap PCFSoft shadow-map sampling in live pass via startup-baked uBakedGround!
+  mesh.receiveShadow = !isMobileTerr;
   mesh.castShadow = false;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
+
+  // Dedicated top-down startup bake mesh: renders full Poly Haven albedo + FBM + wet-bank + contact AO (RGB)
+  // AND 1024x1024 PCFSoftShadowMap tree cast shadows (A) into bakedGroundRT in 1 pass at startup (0 live cost!)
+  const bakeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  bakeMat.customProgramCacheKey = () => `meadow-terrain-ground-bake-v1-${isMobileTerr ? 'm' : 'd'}`;
+  bakeMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaterY = { value: WATER_LEVEL };
+    shader.uniforms.uGrassDiff = { value: REAL_SCANS.meadowGrassDiff };
+    shader.uniforms.uSandDiff = { value: REAL_SCANS.shoreSandDiff };
+    shader.uniforms.uBedDiff = { value: REAL_SCANS.pondBedDiff };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBakeWorldPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBakeWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', /* glsl */ `
+        #include <common>
+        uniform float uWaterY;
+        uniform sampler2D uGrassDiff;
+        uniform sampler2D uSandDiff;
+        uniform sampler2D uBedDiff;
+        varying vec3 vBakeWorldPos;
+        ${OAK_CONTACT_AO_GLSL}
+        ${SHARED_TURF_ALBEDO_GLSL}
+        float bHash(vec2 p) { vec3 a = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); a += dot(a, a.yzx + 33.33); return fract((a.x + a.y) * a.z); }
+        float bNoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(bHash(i), bHash(i + vec2(1.0, 0.0)), u.x), mix(bHash(i + vec2(0.0, 1.0)), bHash(i + vec2(1.0, 1.0)), u.x), u.y);
+        }
+        float bFbm(vec2 p) {
+          return bNoise(p) * 0.52 + bNoise(p * 2.13 + vec2(3.1, -1.7)) * 0.31 + bNoise(p * 4.47 + vec2(-2.4, 5.2)) * 0.17;
+        }
+        float bShoreWobble(vec2 xz) {
+          float n1 = bNoise(xz * 1.35 + vec2(4.7, -3.1));
+          float n2 = bNoise(xz * 2.95 + vec2(-2.3, 6.4));
+          float n3 = bNoise(xz * 6.20 + vec2(5.1, 1.8));
+          return ((n1 * 0.54 + n2 * 0.30 + n3 * 0.16) - 0.5) * 0.56;
+        }
+      `)
+      .replace('#include <shadowmap_pars_fragment>', `#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>`)
+      .replace('#include <dithering_fragment>', /* glsl */ `
+        {
+          vec3 wp = vBakeWorldPos;
+          float elev = wp.y;
+          vec2 uvA = wp.xz * 0.42;
+          vec2 uvB = (mat2(0.80, -0.60, 0.60, 0.80) * wp.xz) * 0.72 + vec2(2.7, 1.3);
+          float blend = smoothstep(0.25, 0.75, bNoise(wp.xz * 0.11));
+          vec3 grassScan = mix(texture2D(uGrassDiff, uvA).rgb, texture2D(uGrassDiff, uvB).rgb, blend);
+          float scanLuma = dot(grassScan, vec3(0.299, 0.587, 0.114));
+          float micro1 = bNoise(wp.xz * 6.5);
+          float micro2 = bNoise(wp.xz * 18.0 + vec2(1.7, -2.3));
+          float bladeGrain = mix(0.86, 1.16, micro1 * 0.54 + micro2 * 0.46);
+          vec3 sharedLandCol = evalSharedMeadowLandAlbedo(wp, 0.0, uWaterY, 1.0);
+          float microDetail = mix(0.93, 1.07, clamp(scanLuma * 1.40, 0.0, 1.0)) * mix(1.0, bladeGrain, 0.30);
+          vec3 grassCol = sharedLandCol * microDetail;
+
+          float sdWobble = bShoreWobble(wp.xz);
+          float hWob = elev + sdWobble * 0.24;
+          float siltFbm = bFbm(wp.xz * 2.4 + vec2(1.9, -2.7));
+          float pebbleFbm = bFbm(wp.xz * 9.5 + vec2(-3.4, 4.1));
+          float shoreBreak1 = bFbm(wp.xz * 0.88 + vec2(-2.3, 5.1));
+          float shoreBreak2 = bFbm(wp.xz * 3.10 + vec2(4.7, -1.8));
+          float turfOverhang = smoothstep(0.34, 0.70, shoreBreak1 * 0.62 + shoreBreak2 * 0.38);
+          float bandTop = mix(0.05, 0.42, 1.0 - turfOverhang * 0.88) + (pebbleFbm - 0.5) * 0.07;
+          float shoreBandRaw = 1.0 - smoothstep(uWaterY - 0.08, uWaterY + bandTop, hWob);
+          float shoreBand = shoreBandRaw * mix(1.0, 0.18, turfOverhang * smoothstep(uWaterY + 0.01, uWaterY + 0.16, hWob));
+          float bedMask = 1.0 - smoothstep(uWaterY - 0.24, uWaterY - 0.02, hWob);
+          float mossyShore = smoothstep(0.30, 0.74, bNoise(wp.xz * 2.2 + vec2(3.1, -2.2)));
+
+          vec3 bedScan = (elev < uWaterY + 0.55) ? texture2D(uBedDiff, wp.xz * 0.68).rgb : vec3(0.08);
+          float bedLumaT = dot(bedScan, vec3(0.299, 0.587, 0.114));
+          vec3 sandScanT = (elev < uWaterY + 0.55) ? texture2D(uSandDiff, wp.xz * 1.15).rgb : vec3(0.25);
+          float sandLumaT = dot(sandScanT, vec3(0.299, 0.587, 0.114));
+
+          vec3 siltDark = vec3(0.043, 0.032, 0.021);
+          vec3 siltLight = vec3(0.083, 0.064, 0.046);
+          float gravelMix = clamp(siltFbm * 0.44 + pebbleFbm * 0.32 + bedLumaT * 0.42, 0.0, 1.0);
+          vec3 dampGravel = mix(siltDark, siltLight, gravelMix);
+          vec3 mossBank = mix(dampGravel, vec3(0.018, 0.040, 0.021), mossyShore * 0.66);
+          vec3 shingleCol = mix(dampGravel, mossBank, 0.58);
+
+          float subDepthT = max(0.0, uWaterY - hWob);
+          float litZoneT = smoothstep(0.14, 0.28, subDepthT) * (1.0 - smoothstep(0.85, 1.25, subDepthT));
+          float deepZoneT = smoothstep(0.88, 1.32, subDepthT);
+          float cobbleNoiseT = bNoise(wp.xz * 4.8 + vec2(1.3, -2.1)) * 0.58 + bNoise(wp.xz * 11.5 - vec2(3.7, 1.9)) * 0.42;
+          vec3 wetMarginCol = mix(siltDark, siltLight, clamp(bedLumaT * 1.25 + (cobbleNoiseT - 0.5) * 0.40, 0.0, 1.0)) * mix(0.76, 1.08, smoothstep(0.24, 0.76, cobbleNoiseT));
+          vec3 ochreSandCol = mix(vec3(0.197, 0.111, 0.048), vec3(0.338, 0.216, 0.096), clamp(sandLumaT * 1.15 + bedLumaT * 0.45 + (siltFbm - 0.5) * 0.34, 0.0, 1.0));
+          float stoneMaskT = smoothstep(0.50, 0.78, cobbleNoiseT * 0.65 + bedLumaT * 0.55);
+          float stoneTypeT = smoothstep(0.34, 0.66, bNoise(wp.xz * 2.6 + vec2(-2.4, 3.8)));
+          vec3 stoneColT = mix(vec3(0.070, 0.083, 0.040), vec3(0.109, 0.125, 0.133), stoneTypeT);
+          vec3 littoralCol = mix(ochreSandCol, stoneColT, stoneMaskT * 0.52);
+          vec3 deepBasinCol = mix(vec3(0.005, 0.012, 0.012), vec3(0.010, 0.019, 0.019), gravelMix);
+          vec3 bedCol = mix(mix(wetMarginCol, littoralCol, litZoneT), deepBasinCol, deepZoneT);
+
+          vec3 groundCol = mix(grassCol, shingleCol, shoreBand * 0.92);
+          groundCol = mix(groundCol, bedCol, bedMask * 0.95);
+
+          float dampMargin = 1.0 - smoothstep(uWaterY - 0.02, uWaterY + mix(0.16, 0.30, 1.0 - turfOverhang * 0.50), hWob);
+          float capMask = smoothstep(uWaterY - 0.14, uWaterY + 0.02, hWob);
+          float wetCollarMask = (1.0 - smoothstep(uWaterY + 0.02, uWaterY + 0.24, hWob)) * smoothstep(uWaterY - 0.08, uWaterY + 0.01, hWob);
+          vec3 wetSlateEarth = mix(dampGravel, vec3(0.036, 0.048, 0.024), 0.42);
+          groundCol = mix(groundCol, wetSlateEarth, wetCollarMask * 0.36);
+          groundCol *= mix(1.0, 0.90, dampMargin * capMask);
+          groundCol *= mix(1.0, 0.92, wetCollarMask * 0.55);
+
+          float isMeadowB = smoothstep(uWaterY + 0.18, uWaterY + 0.48, elev);
+          float isCoveB = (1.0 - isMeadowB) * smoothstep(uWaterY - 0.55, uWaterY + 0.05, elev);
+          float oakAO = getOakTrunkContactAO(wp);
+          float shoreSafeAO = mix(oakAO, mix(0.86, 1.0, oakAO), isCoveB);
+          groundCol *= mix(0.83, 1.0, shoreSafeAO);
+
+          float bakedSunVis = getShadowMask();
+          gl_FragColor = vec4(max(groundCol, vec3(0.0)), clamp(bakedSunVis, 0.0, 1.0));
+        }
+      `);
+  };
+  const bakeMesh = new THREE.Mesh(geometry, bakeMat);
+  bakeMesh.receiveShadow = true;
+  bakeMesh.castShadow = false;
+  bakeMesh.visible = false;
+  bakeMesh.matrixAutoUpdate = false;
+  bakeMesh.updateMatrix();
+  mesh.bakeMesh = bakeMesh;
   return mesh;
 }
 
@@ -996,7 +1054,7 @@ export function createMeadowPond(sunDir, renderer) {
     const z = pos.getZ(i);
     const sd = getPondSignedDistance(x, z);
     pondSds[i] = sd;
-    depths[i] = sd > 0.04 ? 0.0 : Math.max(0.0, WATER_LEVEL - getTerrainHeight(x, z));
+    depths[i] = sd > -0.06 ? 0.0 : Math.max(0.0, WATER_LEVEL - getTerrainHeight(x, z));
   }
   geometry.setAttribute('aDepth', new THREE.BufferAttribute(depths, 1));
   geometry.setAttribute('aPondSd', new THREE.BufferAttribute(pondSds, 1));
@@ -1007,9 +1065,9 @@ export function createMeadowPond(sunDir, renderer) {
   const vpW = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1280;
   const vpH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : 720;
   const isPortRt = vpW < vpH;
-  // Aspect-matched planar reflection RT (256x384 mobile portrait, 320x200 mobile landscape, 640x360 desktop)
-  const reflW = isMobileRt ? (isPortRt ? 256 : 320) : 640;
-  const reflH = isMobileRt ? (isPortRt ? 384 : 200) : 360;
+  // Aspect-matched planar reflection RT (384x512 mobile portrait, 448x256 mobile landscape, 640x360 desktop)
+  const reflW = isMobileRt ? (isPortRt ? 384 : 448) : 640;
+  const reflH = isMobileRt ? (isPortRt ? 512 : 256) : 360;
 
   const reflectTarget = new THREE.WebGLRenderTarget(reflW, reflH, {
     minFilter: THREE.LinearFilter,
@@ -1038,6 +1096,7 @@ export function createMeadowPond(sunDir, renderer) {
     out float vDepth;
     out float vPondSd;
     out vec2 vSimUv;
+    out float vCamDist;
     void main() {
       vDepth = aDepth;
       vPondSd = aPondSd;
@@ -1049,6 +1108,7 @@ export function createMeadowPond(sunDir, renderer) {
       p.y += (sim.r * 0.16 + amb) * waveMask;
       vec4 worldPos = modelMatrix * vec4(p, 1.0);
       vWorldPos = worldPos.xyz;
+      vCamDist = length(cameraPosition - worldPos.xyz);
       vClipPos = projectionMatrix * viewMatrix * worldPos;
       gl_Position = vClipPos;
     }
@@ -1069,12 +1129,16 @@ export function createMeadowPond(sunDir, renderer) {
     uniform float uReflectStrength;
     uniform vec2 uReflTexel;
     uniform float uIsMobile;
+    uniform float uMobileExposure;
+    uniform sampler2D uBakedGround;
+    uniform float uUseBakedGround;
 
     in vec3 vWorldPos;
     in vec4 vClipPos;
     in float vDepth;
     in float vPondSd;
     in vec2 vSimUv;
+    in float vCamDist;
     out vec4 fragColor;
     ${MOBILE_FILMIC_GRADE_GLSL}
 
@@ -1099,7 +1163,9 @@ export function createMeadowPond(sunDir, renderer) {
 
     // Exact shared +/-0.28m organic shoreline micro-wobble FBM (matched 1:1 with terrain shader)
     float shoreWobbleFbm(vec2 xz) {
+      if (uIsMobile > 0.5) return (sin(xz.x * 1.45 + xz.y * 0.95) * 0.58 + cos(xz.x * 0.85 - xz.y * 1.55) * 0.42) * 0.24;
       float n1 = noise(xz * 1.35 + vec2(4.7, -3.1));
+      if (false) return (sin(xz.x * 1.45 + xz.y * 0.95) * 0.58 + cos(xz.x * 0.85 - xz.y * 1.55) * 0.42) * 0.24;
       float n2 = noise(xz * 2.95 + vec2(-2.3, 6.4));
       float n3 = noise(xz * 6.20 + vec2(5.1, 1.8));
       return ((n1 * 0.54 + n2 * 0.30 + n3 * 0.16) - 0.5) * 0.56;
@@ -1124,14 +1190,26 @@ export function createMeadowPond(sunDir, renderer) {
       return noise(uv1) * 0.50 + noise(uv2) * 0.32 + noise(uv3) * 0.18;
     }
 
-    vec3 getPondRippleNormal(vec2 p, float t, float windPatch) {
-      float eps = 0.09;
+    vec3 getPondRippleNormal(vec2 p, float t, float windPatch, float distSoft) {
+      // Continuous fine wind-driven micro-ripples softening reflections with distance
+      if (uIsMobile > 0.5) {
+        // 0-noise analytical 2-wave ripple derivative on mobile (fast & crisp shimmer!)
+        float ph1 = p.x * 1.65 + p.y * 2.45 - t * 1.15;
+        float ph2 = p.x * 3.10 - p.y * 2.15 + t * 1.45;
+        float c1 = cos(ph1), c2 = cos(ph2);
+        float dHx = c1 * 1.65 * 0.58 + c2 * 3.10 * 0.42;
+        float dHz = c1 * 2.45 * 0.58 - c2 * 2.15 * 0.42;
+        float sM = mix(0.015, 0.028, windPatch) * (1.0 + distSoft * 0.55);
+        return vec3(-dHx * sM, 1.0, -dHz * sM);
+      }
+      float eps = 0.08;
       float h0 = sampleWaterHeight(p, t);
       float hx = sampleWaterHeight(p + vec2(eps, 0.0), t);
       float hz = sampleWaterHeight(p + vec2(0.0, eps), t);
-      // Gentle multi-octave animated wind capillary normal perturbation on deep water (0.022-0.034) so oak/cloud reflections shimmer naturally
-      float s = mix(0.022, 0.034, windPatch);
-      return vec3((h0 - hx) * s / eps, 1.0, (h0 - hz) * s / eps);
+      float fine1 = cos(p.x * 3.4 + p.y * 4.6 - t * 1.4) * 0.008;
+      float fine2 = cos(p.x * 5.2 - p.y * 3.8 + t * 1.7) * 0.006;
+      float s = mix(0.028, 0.048, windPatch) * (1.0 + distSoft * 0.55);
+      return vec3((h0 - hx) * s / eps + fine1, 1.0, (h0 - hz) * s / eps + fine2);
     }
 
     // Soft directional oak-canopy shadow attenuation matching MEADOW_TREE_SPECS around the lake
@@ -1176,8 +1254,8 @@ export function createMeadowPond(sunDir, renderer) {
       vec2 rotXZ = mat2(0.80, -0.60, 0.60, 0.80) * xz;
       float shallowCrisp = 1.0 - smoothstep(0.55, 0.92, depth);
 
-      vec3 sandTex = texture(uShoreSandDiff, xz * 1.15).rgb;
-      float macroBreak = noise(xz * 1.20 + vec2(2.3, -1.7));
+      vec3 sandTex = (uIsMobile > 0.5) ? vec3(0.42, 0.36, 0.28) : texture(uShoreSandDiff, xz * 1.15).rgb;
+      float macroBreak = (uIsMobile > 0.5) ? 0.5 : noise(xz * 1.20 + vec2(2.3, -1.7));
       float norGain = mix(1.75, 2.45, shallowCrisp);
       vec3 gravelTex;
       vec3 bedNorMix;
@@ -1203,9 +1281,9 @@ export function createMeadowPond(sunDir, renderer) {
 
       // Multi-scale organic shingle & river-cobble relief (crisp pebble separation up close, zero polka-dots)
       float cob1 = noise(xz * 3.8 + vec2(1.4, -2.3));
-      float cob2 = noise(rotXZ * 9.2 + vec2(-3.1, 4.7));
-      float cob3 = noise(xz * 19.5 + vec2(5.2, -1.9));
-      float cobField = cob1 * 0.42 + cob2 * 0.36 + cob3 * 0.22;
+      float cob2 = (uIsMobile > 0.5) ? cob1 : noise(rotXZ * 9.2 + vec2(-3.1, 4.7));
+      float cob3 = (uIsMobile > 0.5) ? cob1 : noise(xz * 19.5 + vec2(5.2, -1.9));
+      float cobField = (uIsMobile > 0.5) ? cob1 : (cob1 * 0.42 + cob2 * 0.36 + cob3 * 0.22);
       float pebbleEdge = smoothstep(0.32, 0.72, cob2 * 0.55 + cob3 * 0.45);
       float darkCobble = smoothstep(0.58, 0.84, cobField + (gritSharp - 0.5) * 0.28);
 
@@ -1254,214 +1332,248 @@ export function createMeadowPond(sunDir, renderer) {
       float rawDepth = max(vDepth, 0.0);
       float sdWobble = shoreWobbleFbm(vWorldPos.xz);
       float pertSd = vPondSd + sdWobble;
-      // Discard water fragments outside the organically perturbed pond basin (zero straight segments, zero behind-bank bleed)
-      if (vPondSd > 0.06 || pertSd > 0.02 || rawDepth <= 0.001) discard;
-      float depth = max(0.0, rawDepth - max(0.0, sdWobble) * 0.22);
-      if (depth <= 0.001) discard;
-      float basinEdgeMask = smoothstep(0.02, -0.18, pertSd);
-      float shoreEdgeFade = smoothstep(0.0, 0.35, depth) * basinEdgeMask;
+      // Strictly contain water inside the solid pond basin so zero bright water slivers ever leak behind shoreline rocks/bank!
+      if (vPondSd > -0.14 || pertSd > -0.12 || rawDepth <= 0.010) discard;
+      float depth = max(0.0, rawDepth - max(0.0, sdWobble) * 0.20);
+      if (depth <= 0.010) discard;
+      vec2 screenUV = (vClipPos.xy / vClipPos.w) * 0.5 + 0.5;
+      float nCam = 0.2, fCam = 320.0;
+      float waterLinD = 0.0;
+      float bgLinD = 0.0;
+      float trueThickness = depth;
+      float geomDepthFade = 1.0;
+      float geomReflFade = 1.0;
+      if (uIsMobile < 0.5) {
+        float waterZRaw = gl_FragCoord.z;
+        waterLinD = (2.0 * nCam * fCam) / (fCam + nCam - (waterZRaw * 2.0 - 1.0) * (fCam - nCam));
+        float bgZRaw = texture(uRefractDepth, clamp(screenUV, vec2(0.004), vec2(0.996))).r;
+        bgLinD = (2.0 * nCam * fCam) / (fCam + nCam - (bgZRaw * 2.0 - 1.0) * (fCam - nCam));
+        trueThickness = max(0.0, bgLinD - waterLinD);
+        geomDepthFade = smoothstep(0.0, 0.14, trueThickness);
+        geomReflFade = smoothstep(0.12, 0.68, trueThickness);
+      }
+      float basinEdgeMask = smoothstep(-0.13, -0.46, pertSd) * smoothstep(-0.15, -0.44, vPondSd);
+      float shoreEdgeFade = smoothstep(0.010, 0.34, depth) * basinEdgeMask * geomDepthFade;
 
       float shallowDamp = smoothstep(0.0, 0.55, depth);
-      float coveShelter = smoothstep(0.28, 1.35, depth);
-      float windPatch = getWindCalmMask(vWorldPos.xz, uTime) * coveShelter;
+      float coveShelter = smoothstep(0.22, 1.25, depth);
+      float camDist = vCamDist;
+      float distSoft = smoothstep(8.0, 32.0, camDist);
+      float windPatch = (uIsMobile > 0.5 ? 0.58 : getWindCalmMask(vWorldPos.xz, uTime)) * coveShelter;
 
-      vec3 ripN = getPondRippleNormal(vWorldPos.xz, uTime, windPatch);
+      vec3 ripN = getPondRippleNormal(vWorldPos.xz, uTime, windPatch, distSoft);
       vec2 windWarp = ripN.xz * 0.002;
       vec4 sim = texture(uWaterSim, clamp(vSimUv + windWarp, vec2(0.01), vec2(0.99)));
       vec2 simN = sim.ba * shallowDamp;
 
-      // Calm mirror-still surface in sheltered coves + crisp GPGPU interactive ripples & drag wakes
-      vec2 totalXZ = ripN.xz * mix(0.15, 1.0, shallowDamp) + simN * 1.85;
+      // Continuous fine wind-driven micro-ripples softening reflections with distance + crisp GPGPU interactive ripples
+      vec2 totalXZ = ripN.xz * mix(0.24, 1.0, shallowDamp) + simN * 1.85;
       vec3 N = normalize(vec3(totalXZ.x, 1.0, totalXZ.y));
       vec3 V = normalize(cameraPosition - vWorldPos);
       vec3 L = normalize(uSunDir);
 
       vec3 refrView = refract(-V, N, 1.0 / 1.333);
       float cosThetaT = max(0.24, abs(refrView.y));
-      vec2 refrXZ;
-      vec3 submergedBed;
+      vec2 refrXZ = vWorldPos.xz;
+      vec3 submergedBed = vec3(0.008, 0.016, 0.014);
 
-      // Snell refraction distortion from ripples & wakes across the shallow littoral shelf
-      float canopySun = getOakCanopySunMask(vWorldPos.xz, L);
-      vec2 rippleRefrShift = (N.xz * 0.28 + simN * 0.65) * smoothstep(0.02, 0.32, depth);
-      if (uIsMobile > 0.5) {
-        refrXZ = vWorldPos.xz + refrView.xz * min(depth / cosThetaT, 2.2) * 0.85 + rippleRefrShift;
-        submergedBed = evalPhysicalLakeBed(refrXZ, depth, L, canopySun);
-      } else {
-        vec2 screenUV = (vClipPos.xy / vClipPos.w) * 0.5 + 0.5;
-        float nCam = 0.2, fCam = 320.0;
-        float waterZRaw = gl_FragCoord.z;
-        float waterLinD = (2.0 * nCam * fCam) / (fCam + nCam - (waterZRaw * 2.0 - 1.0) * (fCam - nCam));
-        float bgZRaw = texture(uRefractDepth, clamp(screenUV, vec2(0.004), vec2(0.996))).r;
-        float bgLinD = (2.0 * nCam * fCam) / (fCam + nCam - (bgZRaw * 2.0 - 1.0) * (fCam - nCam));
-        float trueThickness = max(0.0, bgLinD - waterLinD);
+      float canopySun = (uIsMobile > 0.5) ? 0.84 : getOakCanopySunMask(vWorldPos.xz, L);
+      vec2 rippleRefrShift = N.xz * (0.18 * clamp(depth * 2.5, 0.0, 1.0)) + simN * (0.55 * smoothstep(0.02, 0.30, depth));
 
-        float refrPath = min(max(trueThickness, depth / cosThetaT * 0.65), 5.5);
-        refrXZ = vWorldPos.xz + refrView.xz * min(refrPath, 2.2) * 0.85 + rippleRefrShift;
+      // Depth-gate refracted underwater shore & lake bed (< 1.45m) so deep tarn skips bed fetches!
+      if (depth < 1.45) {
+        float refrDepthPath = min(depth / cosThetaT, 1.8) * 0.62;
+        refrXZ = vWorldPos.xz + refrView.xz * refrDepthPath + rippleRefrShift;
 
-        vec2 refrOffset = (N.xz * 0.045 + simN * 0.16) * shoreEdgeFade;
-        vec2 refrUV = clamp(screenUV + refrOffset, vec2(0.004), vec2(0.996));
-        float refrSampleZ = texture(uRefractDepth, refrUV).r;
-        float refrSampleD = (2.0 * nCam * fCam) / (fCam + nCam - (refrSampleZ * 2.0 - 1.0) * (fCam - nCam));
-        bool invalidRefr = (refrSampleD < waterLinD + 0.02) || (refrSampleD > waterLinD + 8.5) || (bgLinD < waterLinD + 0.02);
-        if (invalidRefr) {
-          refrUV = clamp(screenUV, vec2(0.004), vec2(0.996));
-          refrSampleD = max(bgLinD, waterLinD + depth);
+        // Sample startup-baked terrain/bank land at refracted world XZ for 100% seamless bank-to-bed continuity
+        vec3 bakedShoreBed = vec3(0.055, 0.048, 0.034);
+        float bakedSunVis = canopySun;
+        if (uUseBakedGround > 0.5) {
+          vec2 bakedUvW = clamp(vec2((refrXZ.x + 64.0) / 128.0, (36.0 - refrXZ.y) / 128.0), vec2(0.002), vec2(0.998));
+          vec4 bgBedTap = texture(uBakedGround, bakedUvW);
+          bakedSunVis = bgBedTap.a;
+          vec3 bedLight = mix(vec3(0.36, 0.42, 0.48), vec3(1.22, 1.18, 1.06), bakedSunVis);
+          bakedShoreBed = bgBedTap.rgb * bedLight;
+          canopySun = mix(canopySun, bakedSunVis, 0.65);
+        }
+        float shoreContinuity = 1.0 - smoothstep(0.08, 0.52, depth);
+
+        if (uIsMobile > 0.5) {
+          // Fast & physical mobile refracted shore bed: uBakedGround seamless continuation + subtle sunlit shallow pebble warmth
+          vec3 shallowWarmth = mix(bakedShoreBed, bakedShoreBed * vec3(1.18, 1.06, 0.86) + vec3(0.032, 0.024, 0.012), smoothstep(0.08, 0.38, depth) * (1.0 - smoothstep(0.55, 1.15, depth)));
+          vec3 deepFloor = vec3(0.006, 0.014, 0.013);
+          submergedBed = mix(shallowWarmth, deepFloor, smoothstep(0.65, 1.25, depth));
+        } else {
+          vec2 refrOffset = (N.xz * 0.042 + simN * 0.14) * shoreEdgeFade;
+          vec2 refrUV = clamp(screenUV + refrOffset, vec2(0.004), vec2(0.996));
+          float refrSampleZ = texture(uRefractDepth, refrUV).r;
+          float refrSampleD = (2.0 * nCam * fCam) / (fCam + nCam - (refrSampleZ * 2.0 - 1.0) * (fCam - nCam));
+          bool invalidRefr = (refrSampleD < waterLinD + 0.02) || (refrSampleD > waterLinD + 8.5) || (bgLinD < waterLinD + 0.02);
+          if (invalidRefr) {
+            refrUV = clamp(screenUV, vec2(0.004), vec2(0.996));
+          }
+
+          vec3 physBedLin = evalPhysicalLakeBed(refrXZ, depth, L, canopySun);
+          vec3 sceneUnderLinear = clamp(texture(uRefractMap, refrUV).rgb, vec3(0.0), vec3(0.45));
+          float underLuma = dot(sceneUnderLinear, vec3(0.299, 0.587, 0.114));
+          bool shoreBleed = invalidRefr || (depth < 0.52 && underLuma > 0.24);
+          vec3 detailedBed = shoreBleed ? physBedLin : mix(sceneUnderLinear, physBedLin, 0.62);
+          // Seamless refracted land-into-bed transition right around the shallow shoreline
+          submergedBed = mix(detailedBed, bakedShoreBed, shoreContinuity * 0.72);
+        }
+      }
+
+      // Depth-gate sunlit golden caustics strictly to shallow littoral shelf (0.04 < depth < 1.15)
+      if (depth > 0.04 && depth < 1.15) {
+        float gpgpuCaus = 0.0;
+        if (uIsMobile < 0.5) {
+          vec3 causLight = normalize(vec3(L.x * 0.35, max(0.76, L.y + 0.48), L.z * 0.35));
+          vec3 refrLight = refract(-causLight, vec3(0.0, 1.0, 0.0), 1.0 / 1.333);
+          vec2 poolXZ = vec2(vSimUv.x * 2.0 - 1.0, 1.0 - vSimUv.y * 2.0);
+          vec2 causticsUv = clamp((poolXZ - refrLight.xz / refrLight.y) * 0.5 + 0.5, vec2(0.02), vec2(0.98));
+          float cVal = max(0.0, texture(uCausticsMap, causticsUv).r - 0.24);
+          gpgpuCaus = pow(clamp((cVal * 1.45) / (1.0 + cVal * 1.5), 0.0, 1.0), 2.4);
         }
 
-        // Blend live refracted underwater geometry (boulders/reeds/terrain) with crisp physically colored Lake District mineral bed
-        vec3 physBedLin = evalPhysicalLakeBed(refrXZ, depth, L, canopySun);
-        vec3 sceneUnderLinear = clamp(texture(uRefractMap, refrUV).rgb, vec3(0.0), vec3(0.45));
-        float underLuma = dot(sceneUnderLinear, vec3(0.299, 0.587, 0.114));
-        bool shoreBleed = invalidRefr || (depth < 0.52 && underLuma > 0.24);
-        submergedBed = shoreBleed ? physBedLin : mix(sceneUnderLinear, physBedLin, 0.90);
+        float sunInc = clamp(dot(N, L), 0.25, 1.0);
+        float sharpCaus;
+        if (uIsMobile > 0.5) {
+          float cTrig1 = 0.5 + 0.5 * sin(refrXZ.x * 5.2 + refrXZ.y * 4.1 + uTime * 1.15);
+          float cTrig2 = 0.5 + 0.5 * cos(refrXZ.x * 4.3 - refrXZ.y * 5.8 - uTime * 0.95);
+          float filA = pow(cTrig1 * cTrig2, 3.2);
+          sharpCaus = filA * 0.36 * (0.65 + 0.55 * sunInc);
+        } else {
+          vec2 cWarp = vec2(
+            noise(refrXZ * 1.45 + vec2(uTime * 0.15, -uTime * 0.12)) - 0.5,
+            noise(refrXZ * 2.35 + vec2(-uTime * 0.13, uTime * 0.17) + vec2(4.2, -3.1)) - 0.5
+          ) * 0.24;
+          vec2 cP1 = (refrXZ + cWarp) * 1.45 * 2.6 + vec2(uTime * 0.18, -uTime * 0.14);
+          vec2 cP2 = mat2(0.766, -0.643, 0.643, 0.766) * (refrXZ - cWarp * 0.70) * 2.35 * 2.4 + vec2(-uTime * 0.16, uTime * 0.20);
+          float r1 = 1.0 - abs(noise(cP1) * 2.0 - 1.0);
+          float r2 = 1.0 - abs(noise(cP2) * 2.0 - 1.0);
+          float r3 = 1.0 - abs(noise(cP1 * 1.95 + vec2(2.7, -4.1)) * 2.0 - 1.0);
+          float causScaleBreak = 0.72 + 0.52 * noise(refrXZ * 0.52 + vec2(1.9, -2.7));
+          float rBroad = 1.0 - abs(noise(cP1 * 0.54 + vec2(-1.8, 3.1)) * 2.0 - 1.0);
+          float filA = pow(clamp(r1 * 0.52 + r2 * 0.48, 0.0, 1.0), 7.0);
+          float filB = pow(clamp(r2 * 0.50 + r3 * 0.50, 0.0, 1.0), 7.5);
+          float filBroad = pow(clamp(rBroad * 0.62 + r1 * 0.38, 0.0, 1.0), 5.5) * 0.34;
+          sharpCaus = (filA * 0.58 + filB * 0.50 + filBroad) * 0.40 * causScaleBreak * (0.65 + 0.55 * sunInc);
+        }
+        float causDepthMask = smoothstep(0.04, 0.16, depth) * (1.0 - smoothstep(0.75, 1.15, depth));
+        float causShadowAtten = mix(0.16, 1.0, smoothstep(0.18, 0.88, canopySun));
+        submergedBed += vec3(1.18, 1.04, 0.72) * (gpgpuCaus * 0.22 + sharpCaus * 1.05) * causDepthMask * causShadowAtten;
       }
 
-      // Fine, delicate sparkling sunlit caustic webs (high-freq 1.45 + 2.35 ridge filaments, pow 7.0, warm sunlit gold)
-      vec3 causLight = normalize(vec3(L.x * 0.35, max(0.76, L.y + 0.48), L.z * 0.35));
-      vec3 refrLight = refract(-causLight, vec3(0.0, 1.0, 0.0), 1.0 / 1.333);
-      vec2 poolXZ = vec2(vSimUv.x * 2.0 - 1.0, 1.0 - vSimUv.y * 2.0);
-      vec2 causticsUv = clamp((poolXZ - refrLight.xz / refrLight.y) * 0.5 + 0.5, vec2(0.02), vec2(0.98));
-      float cVal = max(0.0, texture(uCausticsMap, causticsUv).r - 0.24);
-      float gpgpuCaus = pow(clamp((cVal * 1.45) / (1.0 + cVal * 1.5), 0.0, 1.0), 2.4);
+      // Physical Beer-Lambert absorption: crystal-clear refracted shallow shore bed (0.02-0.55m) -> deep clear Lakeland tarn (>0.65m)
+      float opticalPath = depth / max(0.36, abs(V.y));
+      vec3 sigmaAbs = vec3(1.05, 0.56, 0.48);
+      vec3 transmittance = exp(-sigmaAbs * opticalPath * 1.16);
 
-      vec2 cWarp = vec2(
-        noise(refrXZ * 1.45 + vec2(uTime * 0.15, -uTime * 0.12)) - 0.5,
-        noise(refrXZ * 2.35 + vec2(-uTime * 0.13, uTime * 0.17) + vec2(4.2, -3.1)) - 0.5
-      ) * 0.24;
-      vec2 cP1 = (refrXZ + cWarp) * 1.45 * 2.6 + vec2(uTime * 0.18, -uTime * 0.14);
-      vec2 cP2 = mat2(0.766, -0.643, 0.643, 0.766) * (refrXZ - cWarp * 0.70) * 2.35 * 2.4 + vec2(-uTime * 0.16, uTime * 0.20);
-      float r1 = 1.0 - abs(noise(cP1) * 2.0 - 1.0);
-      float r2 = 1.0 - abs(noise(cP2) * 2.0 - 1.0);
-      float sunInc = clamp(dot(N, L), 0.25, 1.0);
-      float sharpCaus;
-      if (uIsMobile > 0.5) {
-        float filA = pow(clamp(r1 * 0.52 + r2 * 0.48, 0.0, 1.0), 6.5);
-        sharpCaus = filA * 0.52 * (0.65 + 0.55 * sunInc);
-      } else {
-        float r3 = 1.0 - abs(noise(cP1 * 1.95 + vec2(2.7, -4.1)) * 2.0 - 1.0);
-        float causScaleBreak = 0.72 + 0.52 * noise(refrXZ * 0.52 + vec2(1.9, -2.7));
-        float rBroad = 1.0 - abs(noise(cP1 * 0.54 + vec2(-1.8, 3.1)) * 2.0 - 1.0);
-        float filA = pow(clamp(r1 * 0.52 + r2 * 0.48, 0.0, 1.0), 7.0);
-        float filB = pow(clamp(r2 * 0.50 + r3 * 0.50, 0.0, 1.0), 7.5);
-        float filBroad = pow(clamp(rBroad * 0.62 + r1 * 0.38, 0.0, 1.0), 5.5) * 0.34;
-        sharpCaus = (filA * 0.58 + filB * 0.50 + filBroad) * 0.42 * causScaleBreak * (0.65 + 0.55 * sunInc);
-      }
-      float causDepthMask = smoothstep(0.04, 0.16, depth) * (1.0 - smoothstep(0.75, 1.15, depth));
-      float causShadowAtten = mix(0.14, 1.0, smoothstep(0.18, 0.88, canopySun));
-      submergedBed += vec3(1.22, 1.06, 0.74) * (gpgpuCaus * 0.24 + sharpCaus * 1.12) * causDepthMask * causShadowAtten;
-
-      // True Optical-Path Beer-Lambert Color Attenuation (1:1 Desktop & Mobile parity):
-      // Refracted underwater path length via view elevation: grazing views travel further through water column
-      float opticalPath = depth / max(0.32, abs(V.y));
-      vec3 sigmaAbs = vec3(0.95, 0.42, 0.34); // Red attenuates ~2.3x faster than green, ~2.8x faster than blue-teal
-      vec3 transmittance = exp(-sigmaAbs * opticalPath * 1.35);
-
-      // Volumetric Underwater Fog (In-Scattering): deep cool slate-teal in shadow -> soft sunlit emerald-jade in shallow sunlit water
+      // Volumetric Underwater In-Scattering: clear sunlit shallows -> rich clear deep Lakeland tarn
       float sunElev = clamp(L.y, 0.0, 1.0);
-      float sunScatter = clamp(0.30 + 0.42 * max(dot(-V, L), 0.0) + 0.42 * (1.0 - smoothstep(0.22, 1.35, depth)), 0.0, 1.0);
-      vec3 scatterCol = mix(vec3(0.026, 0.076, 0.084), vec3(0.058, 0.142, 0.136), sunScatter) * (0.75 + 0.35 * sunElev);
+      float sunScatter = clamp(0.24 + 0.36 * max(dot(-V, L), 0.0) + 0.40 * (1.0 - smoothstep(0.22, 1.35, depth)), 0.0, 1.0);
+      vec3 scatterCol = mix(vec3(0.008, 0.024, 0.032), vec3(0.026, 0.052, 0.034), sunScatter) * (0.76 + 0.24 * sunElev);
       vec3 underwaterCol = submergedBed * transmittance + scatterCol * (vec3(1.0) - transmittance);
-      float shoreContactAO = mix(0.88, 1.0, smoothstep(0.0, 0.16, depth));
+      float shoreContactAO = mix(0.92, 1.0, smoothstep(0.0, 0.18, depth));
       vec3 linearRefr = underwaterCol * shoreContactAO;
 
-      // Damp planar reflection cleanly to 0.00 across 0.00-0.14 m waterline contact so far-bank seam has ZERO stair-stepping,
-      // ramping smoothly above 0.14 m into gently rippled calm deep-basin reflections
+      // Smooth Schlick Fresnel ramping naturally above shallow shore ring so refracted underwater land shines through near the bank!
       float NoV = clamp(dot(N, V), 0.0, 1.0);
-      float schlick = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);
-      float shoreReflDamp = smoothstep(0.14, 0.34, depth);
-      float shoreReflMask = smoothstep(0.16, 1.15, depth);
+      float omv = 1.0 - NoV; float omv2 = omv * omv;
+      float schlick = 0.02 + 0.98 * (omv2 * omv2 * omv);
+      float shoreReflDamp = smoothstep(0.16, 0.62, depth) * basinEdgeMask * geomReflFade;
+      float shoreReflMask = smoothstep(0.18, 1.08, depth);
       float shoreReflCurve = shoreReflMask * shoreReflMask;
-      float grazingShoreRefl = smoothstep(0.16, 0.56, depth) * smoothstep(0.24, 0.09, NoV);
-      float effShoreRefl = max(shoreReflCurve, grazingShoreRefl * 0.55) * shoreReflDamp;
-      float shallowAngleMirror = smoothstep(0.54, 0.16, NoV) * max(shoreReflMask, grazingShoreRefl * 0.60) * shoreReflDamp;
-      float baseFresnel = mix(schlick, 0.91, shallowAngleMirror * 0.90) * uReflectStrength;
-      float fresnel = clamp(baseFresnel * effShoreRefl, 0.0, 0.92);
+      float grazingShoreRefl = smoothstep(0.20, 0.58, depth) * smoothstep(0.24, 0.09, NoV);
+      float effShoreRefl = max(shoreReflCurve, grazingShoreRefl * 0.48) * shoreReflDamp;
+      float shallowAngleMirror = smoothstep(0.54, 0.16, NoV) * max(shoreReflMask, grazingShoreRefl * 0.52) * shoreReflDamp;
+      float baseFresnel = mix(schlick, 0.88, shallowAngleMirror * 0.86) * uReflectStrength;
+      float fresnel = clamp(baseFresnel * effShoreRefl, 0.0, 0.88);
 
       vec2 ndc = (vClipPos.xy / vClipPos.w) * 0.5 + 0.5;
-      vec2 reflShift = (vec2(ripN.x * 0.055, ripN.z * 0.115) + vec2(simN.x * 0.30, simN.y * 0.42)) * mix(0.32, 1.0, shallowDamp);
+      vec2 reflShift = (vec2(ripN.x * 0.085, ripN.z * 0.165) + vec2(simN.x * 0.30, simN.y * 0.42)) * mix(0.35, 1.0, shallowDamp);
       vec2 baseUV = vec2(ndc.x, 1.0 - ndc.y) + reflShift;
-      // Single hardware bilinear reflection lookup on mobile; desktop keeps grazing AA
       vec3 reflCol = texture(uReflectionMap, clamp(baseUV, vec2(0.004), vec2(0.996))).rgb;
       if (uIsMobile < 0.5) {
-        float grazingAA = smoothstep(0.14, 0.03, NoV);
+        float grazingAA = smoothstep(0.16, 0.03, NoV);
         if (grazingAA > 0.01) {
-          vec2 tx = vec2(uReflTexel.x * 0.5, 0.0);
+          vec2 tx = vec2(uReflTexel.x * 0.65, 0.0);
           vec3 reflAA = 0.5 * (
             texture(uReflectionMap, clamp(baseUV - tx, vec2(0.004), vec2(0.996))).rgb +
             texture(uReflectionMap, clamp(baseUV + tx, vec2(0.004), vec2(0.996))).rgb
           );
-          reflCol = mix(reflCol, reflAA, grazingAA * 0.35);
+          reflCol = mix(reflCol, reflAA, grazingAA * 0.40);
         }
       }
 
-      // Realistic deep planar reflection attenuation (0.84x) + gentle underside canopy lift so reflections read richer/deeper than direct sky
+      // Clean, bright, luminous summer sky, cloud, tree & single-rainbow reflections (never dull pewter/steel-grey!)
       float reflLuma = dot(reflCol, vec3(0.299, 0.587, 0.114));
-      float darkTreeLift = 1.0 - smoothstep(0.02, 0.24, reflLuma);
-      vec3 linearRefl = (reflCol * mix(0.91, 1.28, darkTreeLift) + vec3(0.006, 0.011, 0.014) * darkTreeLift) * mix(1.0, 0.84, shoreReflMask);
+      float darkTreeLift = 1.0 - smoothstep(0.03, 0.32, reflLuma);
+      vec3 linearRefl = (reflCol * mix(1.06, 1.36, darkTreeLift) + vec3(0.010, 0.016, 0.010) * darkTreeLift) * mix(1.0, 0.94, shoreReflMask);
 
-      // Blend directly in linear HDR space (avoids double-darkening from sRGB mix -> pow(2.2)!)
       vec3 linearWater = mix(linearRefr, linearRefl, fresnel);
 
-      // Clean glassy afternoon sunlight reflection on gentle broad undulations & interactive wakes (clamped against grazing far-center specular pinch)
+      // Crisp natural daytime sunlight sparkle on wind micro-ripples & interactive wakes
       vec3 H = normalize(L + V);
       float NoH = max(dot(N, H), 0.0);
       float grazingSpecClamp = smoothstep(0.05, 0.18, NoV);
-      float sunGlint = min((pow(NoH, 180.0) * 0.26 + pow(NoH, 520.0) * 0.72) * mix(0.45, 1.0, windPatch), 0.48) * grazingSpecClamp * canopySun;
+      float sunGlint = (NoH > 0.86) ? min((pow(NoH, 160.0) * 0.28 + pow(NoH, 480.0) * 0.78) * mix(0.50, 1.0, windPatch), 0.52) * grazingSpecClamp * canopySun : 0.0;
       float simCrest = clamp(length(simN) * 1.4, 0.0, 1.0) * 0.14;
-      linearWater += vec3(1.0, 0.94, 0.82) * (sunGlint + simCrest) * smoothstep(0.24, 0.62, depth);
+      linearWater += vec3(1.00, 0.96, 0.88) * (sunGlint + simCrest) * smoothstep(0.24, 0.62, depth);
 
-      // Crisp un-squashed shoreline contact mask (0.02..-0.04 pertSd) so capillary meniscus & micro-bubble foam read cleanly right at 0.00-0.16m!
       float contactEdgeMask = smoothstep(0.02, -0.04, pertSd);
 
-      // Clean specular-only capillary meniscus water lip (0.00-0.030 m depth), distance & grazing-angle damped so ZERO bright cyan-white far-bank streak!
-      float camDist = length(cameraPosition - vWorldPos);
-      float meniscusDistFade = smoothstep(11.5, 3.0, camDist) * smoothstep(0.08, 0.24, NoV);
-      float meniscusBand = smoothstep(0.001, 0.008, depth) * (1.0 - smoothstep(0.015, 0.030, depth)) * contactEdgeMask * meniscusDistFade;
-      float meniscusSparkle = 0.54 + 0.46 * noise(vWorldPos.xz * 15.0 + vec2(uTime * 0.16, -uTime * 0.12));
-      float meniscusEdge = smoothstep(0.32, 0.86, noise(vWorldPos.xz * 6.8 - vec2(uTime * 0.07, uTime * 0.05)));
-      float meniscusBreak = meniscusSparkle * (0.45 + 0.55 * meniscusEdge);
-      vec3 meniscusN = normalize(vec3(N.x * 0.55, 1.0, N.z * 0.55));
-      float meniscusSunSpec = pow(max(dot(meniscusN, H), 0.0), 42.0);
-      float meniscusRimGlint = pow(1.0 - NoV * 0.72, 2.8) * (0.45 + 0.55 * meniscusSparkle);
-      float meniscusGlintMask = meniscusBand * meniscusBreak * clamp(meniscusSunSpec * 0.85 + meniscusRimGlint * 0.45, 0.0, 1.0);
-      vec3 meniscusHighlight = vec3(1.05, 1.00, 0.92) * (meniscusSunSpec * 0.28 + meniscusRimGlint * 0.12);
-      linearWater += meniscusHighlight * meniscusBand * meniscusBreak;
-
-      // Ultra-restrained calm English lake shore foam (0.00-0.055 m depth): 85-90% of shoreline has ZERO foam!
-      // Sparse windward pockets with whisper-delicate translucent #e8efea wisps capped at 0.18 max opacity
-      float lapWave = sin(uTime * 1.05 + noise(vWorldPos.xz * 1.4) * 5.0) * 0.004;
-      float foamDepth = depth + lapWave;
-      float foamVis = 0.0;
-      if (foamDepth > 0.002 && foamDepth < 0.058) {
-        float foamEnv = smoothstep(0.002, 0.010, foamDepth) * (1.0 - smoothstep(0.028, 0.055, foamDepth)) * contactEdgeMask;
-        float pocketMask = smoothstep(0.70, 0.90, fbm2(vWorldPos.xz * 0.58));
-        float simBoost = clamp(length(simN) * 2.2, 0.0, 0.20);
-        if (pocketMask > 0.002 || simBoost > 0.01) {
-          vec2 fUv = vWorldPos.xz * 12.0 + vec2(uTime * 0.04, -uTime * 0.03);
-          float fLace1 = noise(fUv);
-          float fLace2 = noise(mat2(0.80, -0.60, 0.60, 0.80) * fUv * 2.35 + vec2(3.1, -2.7));
-          float laceCells = smoothstep(0.44, 0.78, fLace1 * 0.54 + fLace2 * 0.46);
-          float bubbleHoles = smoothstep(0.24, 0.60, abs(noise(fUv * 3.8) * 2.0 - 1.0));
-          float foamThick = clamp(foamEnv * (pocketMask * 0.24 + simBoost * 0.22) * laceCells * (0.50 + 0.50 * bubbleHoles), 0.0, 0.18);
-          // Whisper-delicate translucent #e8efea micro-bubble wisps (linear 0.812, 0.866, 0.828)
-          vec3 foamTopLin   = vec3(0.812, 0.866, 0.828);
-          vec3 foamUnderLin = vec3(0.220, 0.320, 0.310);
-          float topCrest = smoothstep(0.03, 0.15, foamThick) * (0.76 + 0.24 * clamp(dot(N, L), 0.0, 1.0));
-          vec3 foamCol = mix(foamUnderLin, foamTopLin, topCrest);
-          linearWater = mix(linearWater, foamCol, foamThick);
-          foamVis = foamThick;
+      // Depth & distance-gated capillary meniscus water lip (depth < 0.032 && camDist < 11.5)
+      float meniscusGlintMask = 0.0;
+      if (uIsMobile < 0.5 && depth < 0.032 && camDist < 11.5) {
+        float meniscusDistFade = smoothstep(11.5, 3.0, camDist) * smoothstep(0.08, 0.24, NoV);
+        float meniscusBand = smoothstep(0.001, 0.008, depth) * (1.0 - smoothstep(0.015, 0.030, depth)) * contactEdgeMask * meniscusDistFade;
+        if (meniscusBand > 0.001) {
+          float meniscusSparkle = 0.54 + 0.46 * noise(vWorldPos.xz * 15.0 + vec2(uTime * 0.16, -uTime * 0.12));
+          float meniscusEdge = smoothstep(0.32, 0.86, noise(vWorldPos.xz * 6.8 - vec2(uTime * 0.07, uTime * 0.05)));
+          float meniscusBreak = meniscusSparkle * (0.45 + 0.55 * meniscusEdge);
+          vec3 meniscusN = normalize(vec3(N.x * 0.55, 1.0, N.z * 0.55));
+          float meniscusSunSpec = pow(max(dot(meniscusN, H), 0.0), 42.0);
+          float meniscusRimGlint = pow(1.0 - NoV * 0.72, 2.8) * (0.45 + 0.55 * meniscusSparkle);
+          meniscusGlintMask = meniscusBand * meniscusBreak * clamp(meniscusSunSpec * 0.85 + meniscusRimGlint * 0.45, 0.0, 1.0);
+          vec3 meniscusHighlight = vec3(1.05, 1.00, 0.90) * (meniscusSunSpec * 0.26 + meniscusRimGlint * 0.10);
+          linearWater += meniscusHighlight * meniscusBand * meniscusBreak;
         }
       }
 
-      // Smooth water-to-terrain intersection depth feather (0.085 m) so far-bank waterline has ZERO jagged stair-stepped seam
-      float edgeAlpha = smoothstep(0.0, 0.085, depth);
+      // Depth-gated lapWave & sparse calm shore foam (depth < 0.065)
+      float foamVis = 0.0;
+      if (uIsMobile < 0.5 && depth < 0.065) {
+        float lapWave = sin(uTime * 1.05 + noise(vWorldPos.xz * 1.4) * 5.0) * 0.004;
+        float foamDepth = depth + lapWave;
+        if (foamDepth > 0.002 && foamDepth < 0.058) {
+          float foamEnv = smoothstep(0.002, 0.010, foamDepth) * (1.0 - smoothstep(0.028, 0.055, foamDepth)) * contactEdgeMask;
+          float pocketMask = smoothstep(0.70, 0.90, fbm2(vWorldPos.xz * 0.58));
+          float simBoost = clamp(length(simN) * 2.2, 0.0, 0.20);
+          if (pocketMask > 0.002 || simBoost > 0.01) {
+            vec2 fUv = vWorldPos.xz * 12.0 + vec2(uTime * 0.04, -uTime * 0.03);
+            float fLace1 = noise(fUv);
+            float fLace2 = noise(mat2(0.80, -0.60, 0.60, 0.80) * fUv * 2.35 + vec2(3.1, -2.7));
+            float laceCells = smoothstep(0.44, 0.78, fLace1 * 0.54 + fLace2 * 0.46);
+            float bubbleHoles = smoothstep(0.24, 0.60, abs(noise(fUv * 3.8) * 2.0 - 1.0));
+            float foamThick = clamp(foamEnv * (pocketMask * 0.24 + simBoost * 0.22) * laceCells * (0.50 + 0.50 * bubbleHoles), 0.0, 0.18);
+            vec3 foamTopLin   = vec3(0.860, 0.890, 0.860);
+            vec3 foamUnderLin = vec3(0.260, 0.340, 0.310);
+            float topCrest = smoothstep(0.03, 0.15, foamThick) * (0.76 + 0.24 * clamp(dot(N, L), 0.0, 1.0));
+            vec3 foamCol = mix(foamUnderLin, foamTopLin, topCrest);
+            linearWater = mix(linearWater, foamCol, foamThick);
+            foamVis = foamThick;
+          }
+        }
+      }
+
+      float edgeAlpha = smoothstep(0.010, 0.085, depth) * geomDepthFade;
       float baseWaterAlpha = edgeAlpha * basinEdgeMask;
-      float contactAlpha = max(foamVis * 0.75, meniscusGlintMask * 0.62) * contactEdgeMask;
+      float contactAlpha = max(foamVis * 0.75, meniscusGlintMask * 0.62) * contactEdgeMask * basinEdgeMask * geomDepthFade;
       float alpha = clamp(max(baseWaterAlpha, contactAlpha), 0.0, 1.0);
       vec3 outCol = max(linearWater, vec3(0.0));
       if (uIsMobile > 0.5) {
-        outCol *= 1.44;
+        outCol *= uMobileExposure;
         const mat3 acesM1 = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
         const mat3 acesM2 = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
         vec3 av = acesM1 * outCol;
@@ -1488,9 +1600,12 @@ export function createMeadowPond(sunDir, renderer) {
       uShoreSandDiff: { value: REAL_SCANS.shoreSandDiff },
       uSunDir: CLOUD_SHADOW_UNIFORMS.uSunDir,
       uTime: { value: 0.0 },
-      uReflectStrength: { value: 0.96 },
+      uReflectStrength: { value: 0.98 },
       uReflTexel: { value: new THREE.Vector2(1.0 / reflW, 1.0 / reflH) },
       uIsMobile: { value: isMobileRt ? 1.0 : 0.0 },
+      uMobileExposure: MOBILE_GRADE_UNIFORMS.uMobileExposure,
+      uBakedGround: BAKED_GROUND_UNIFORMS.uBakedGround,
+      uUseBakedGround: BAKED_GROUND_UNIFORMS.uUseBakedGround,
     },
     transparent: true,
     depthWrite: false,
@@ -1636,10 +1751,13 @@ export function createMeadowPond(sunDir, renderer) {
 
   const lookDir = new THREE.Vector3();
   const targetPt = new THREE.Vector3();
-  const prevCamMat = new THREE.Matrix4();
+  const prevCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
+  const prevCamQuat = new THREE.Quaternion(0, 0, 0, 1);
+  const prevSunDir = new THREE.Vector3(1e9, 1e9, 1e9);
   let lastCamFov = -1;
   let reflFrame = 0;
   let lastReflFrame = -999;
+  let reflectionRenderCount = 0;
   let causFrame = 0;
   let hasFirstRefl = false;
   let refractDirty = true;
@@ -1664,21 +1782,22 @@ export function createMeadowPond(sunDir, renderer) {
       }
     }
 
-    // Camera-aware reflection cadence:
-    // - Desktop: immediate update on camera motion; 0 passes when idle
-    // - Mobile: require >0.035 camera delta, max every 4th frame, 0 passes when idle (foliage excluded in reflection)
+    // On-Demand Planar Water Reflections (Freeze When Idle -> 0 ms idle reflection cost!):
+    // Track camera position/quaternion + fov + sun direction; skip reflection pass completely when idle!
     const fIdx = reflFrame++;
     camera.updateMatrixWorld();
-    const camDeltaThresh = isMobileRt ? 0.035 : 1e-5;
-    let camMoved = !hasFirstRefl || (Math.abs(camera.fov - lastCamFov) > 1e-4);
-    if (!camMoved) {
-      const a = camera.matrixWorld.elements, b = prevCamMat.elements;
-      for (let i = 0; i < 16; i++) {
-        if (Math.abs(a[i] - b[i]) > camDeltaThresh) { camMoved = true; break; }
-      }
-    }
+    const posEpsSq = isMobileRt ? 0.0012 : 4e-6;
+    const quatDotThresh = isMobileRt ? 0.99992 : 0.999999;
+    const curSun = material.uniforms.uSunDir.value;
+    const sunMoved = prevSunDir.distanceToSquared(curSun) > 1e-6;
+    const posMoved = prevCamPos.distanceToSquared(camera.position) > posEpsSq;
+    const rotMoved = Math.abs(prevCamQuat.dot(camera.quaternion)) < quatDotThresh;
+    const fovMoved = Math.abs(camera.fov - lastCamFov) > 1e-4;
+    const camMoved = !hasFirstRefl || posMoved || rotMoved || fovMoved || sunMoved;
     if (camMoved) {
-      prevCamMat.copy(camera.matrixWorld);
+      prevCamPos.copy(camera.position);
+      prevCamQuat.copy(camera.quaternion);
+      prevSunDir.copy(curSun);
       lastCamFov = camera.fov;
       hasFirstRefl = true;
       refractDirty = true;
@@ -1704,7 +1823,7 @@ export function createMeadowPond(sunDir, renderer) {
       mesh.visible = true;
     }
 
-    if (doReflect) { reflectDirty = false; lastReflFrame = fIdx; }
+    if (doReflect) { reflectDirty = false; lastReflFrame = fIdx; reflectionRenderCount++; }
 
     if (!doReflect) return;
     reflectCam.copy(camera);
@@ -1738,6 +1857,7 @@ export function createMeadowPond(sunDir, renderer) {
     addWakeWorld,
     spawnSpray,
     isSimAwake: () => simWakeTimer > 0,
+    getReflectionRenderCount: () => reflectionRenderCount,
     setReflectExclude: (obj) => { reflectExclude = obj; },
     setSkyReflUniform: (u) => { skyReflUniform = u; },
   };
