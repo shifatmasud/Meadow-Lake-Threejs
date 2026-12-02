@@ -459,7 +459,7 @@ export function createMeadowSkyDome(sunDir) {
     })
   );
   mesh.frustumCulled = false;
-  mesh.renderOrder = 1;
+  mesh.renderOrder = 10;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
 
@@ -468,7 +468,8 @@ export function createMeadowSkyDome(sunDir) {
   let skyBakedOnce = false;
   mesh.skyBakeCount = 0;
   mesh.markDirty = () => { skyDirty = true; };
-  mesh.update = (dt) => { CLOUD_SHADOW_UNIFORMS.uTime.value += dt; };
+  // Static non-moving sky: clouds stay frozen unless user moves a slider
+  mesh.update = () => {};
   mesh.renderBake = (renderer) => {
     const f = skyFrame++;
     if (skyBakedOnce && !skyDirty) return false;
@@ -553,7 +554,7 @@ export function createMeadowTerrain(sunDir) {
 
   const hazeCool = new THREE.Color('#b8d8f0'); // Crisp daytime cerulean aerial perspective haze
   const hazeWarm = new THREE.Color('#e2f0fa'); // Luminous sunlit horizon mist
-  material.customProgramCacheKey = () => 'meadow-terrain-pastoral-v52-p7';
+  material.customProgramCacheKey = () => 'meadow-terrain-pastoral-v53-p10';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uWaterY = { value: WATER_LEVEL };
@@ -575,8 +576,8 @@ export function createMeadowTerrain(sunDir) {
     shader.uniforms.uUseBakedGround = BAKED_GROUND_UNIFORMS.uUseBakedGround;
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNorm;\nvarying float vTerrainCloudShadow;\n${CLOUD_SHADOW_GLSL}`)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvTerrainWorldNorm = normalize(mat3(modelMatrix) * objectNormal);\nvTerrainCloudShadow = getVolumetricCloudShadow(vTerrainWorldPos);');
+      .replace('#include <common>', `#include <common>\nuniform float uUseBakedGround;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNorm;\nvarying float vTerrainCloudShadow;\n${CLOUD_SHADOW_GLSL}`)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvTerrainWorldNorm = normalize(mat3(modelMatrix) * objectNormal);\nvTerrainCloudShadow = (uUseBakedGround > 0.5) ? 1.0 : getVolumetricCloudShadow(vTerrainWorldPos);');
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', /* glsl */ `
@@ -637,7 +638,7 @@ export function createMeadowTerrain(sunDir) {
             vec2 bakedUvT = clamp(vec2((vTerrainWorldPos.x + 64.0) / 128.0, (36.0 - vTerrainWorldPos.z) / 128.0), vec2(0.002), vec2(0.998));
             vec4 bakedGT = texture2D(uBakedGround, bakedUvT);
             bakedSunMaskT = mix(1.0, bakedGT.a, bakeBlend);
-            bakedCol = bakedGT.rgb * mix(vec3(0.76, 0.86, 0.94), vec3(1.0), vTerrainCloudShadow);
+            bakedCol = bakedGT.rgb;
           }
           if (bakeBlend < 0.999) {
             float distCamFar = length(cameraPosition - vTerrainWorldPos);
@@ -808,9 +809,13 @@ export function createMeadowTerrain(sunDir) {
       .replace('#include <lights_fragment_end>', /* glsl */ `
         #include <lights_fragment_end>
         {
+          if (uUseBakedGround > 0.5) {
+            reflectedLight.directDiffuse *= mix(0.16, 1.0, bakedSunMaskT);
+            reflectedLight.directSpecular *= bakedSunMaskT;
+          }
           float dirLumaT = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
           float baseLumaT = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.01);
-          float sunLitT = smoothstep(baseLumaT * 0.10, baseLumaT * 0.44, dirLumaT);
+          float sunLitT = smoothstep(baseLumaT * 0.10, baseLumaT * 0.44, dirLumaT) * ((uUseBakedGround > 0.5) ? bakedSunMaskT : 1.0);
           float inCastShadowT = 1.0 - sunLitT;
           float isMeadowT = smoothstep(uWaterY + 0.18, uWaterY + 0.48, vTerrainWorldPos.y);
           float isCoveBankT = (1.0 - isMeadowT) * smoothstep(uWaterY - 0.55, uWaterY + 0.05, vTerrainWorldPos.y);
@@ -850,17 +855,21 @@ export function createMeadowTerrain(sunDir) {
   };
 
   const mesh = new THREE.Mesh(geometry, material);
-  mesh.receiveShadow = true;
+  mesh.receiveShadow = false; // Baked 2048x2048 PCF shadows sampled via uBakedGround.a (0 live PCF lookups!)
   mesh.castShadow = false;
+  mesh.renderOrder = 1;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
 
   // Dedicated top-down startup bake mesh: renders full Poly Haven albedo + FBM + wet-bank + contact AO (RGB)
   // AND 1024x1024 PCFSoftShadowMap tree cast shadows (A) into bakedGroundRT in 1 pass at startup (0 live cost!)
   const bakeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  bakeMat.customProgramCacheKey = () => 'meadow-terrain-ground-bake-v1';
+  bakeMat.customProgramCacheKey = () => 'meadow-terrain-ground-bake-v2-p10';
   bakeMat.onBeforeCompile = (shader) => {
     shader.uniforms.uWaterY = { value: WATER_LEVEL };
+    shader.uniforms.uCloudTime = CLOUD_SHADOW_UNIFORMS.uTime;
+    shader.uniforms.uCloudSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
+    shader.uniforms.uCloudCover = CLOUD_SHADOW_UNIFORMS.uCloudCover;
     shader.uniforms.uGrassDiff = { value: REAL_SCANS.meadowGrassDiff };
     shader.uniforms.uSandDiff = { value: REAL_SCANS.shoreSandDiff };
     shader.uniforms.uBedDiff = { value: REAL_SCANS.pondBedDiff };
@@ -875,6 +884,7 @@ export function createMeadowTerrain(sunDir) {
         uniform sampler2D uSandDiff;
         uniform sampler2D uBedDiff;
         varying vec3 vBakeWorldPos;
+        ${CLOUD_SHADOW_GLSL}
         ${OAK_CONTACT_AO_GLSL}
         ${SHARED_TURF_ALBEDO_GLSL}
         float bHash(vec2 p) { vec3 a = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); a += dot(a, a.yzx + 33.33); return fract((a.x + a.y) * a.z); }
@@ -965,6 +975,8 @@ export function createMeadowTerrain(sunDir) {
           float shoreSafeAO = mix(oakAO, mix(0.86, 1.0, oakAO), isCoveB);
           groundCol *= mix(0.83, 1.0, shoreSafeAO);
 
+          float bakedCSh = getVolumetricCloudShadow(wp);
+          groundCol *= mix(vec3(0.76, 0.86, 0.94), vec3(1.0), bakedCSh);
           float bakedSunVis = getShadowMask();
           gl_FragColor = vec4(max(groundCol, vec3(0.0)), clamp(bakedSunVis, 0.0, 1.0));
         }
@@ -1243,7 +1255,7 @@ export function createMeadowPond(sunDir, renderer) {
   });
 
   const mesh = new THREE.Mesh(geometry, material);
-  mesh.renderOrder = 2;
+  mesh.renderOrder = 8;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
 
@@ -1296,7 +1308,7 @@ export function createMeadowPond(sunDir, renderer) {
   });
   const sprayPoints = new THREE.Points(sprayGeo, sprayMat);
   sprayPoints.frustumCulled = false;
-  sprayPoints.renderOrder = 4;
+  sprayPoints.renderOrder = 9;
   mesh.add(sprayPoints);
 
   function worldToSimUv(wx, wz) {
@@ -1393,7 +1405,9 @@ export function createMeadowPond(sunDir, renderer) {
   let hasFirstRefl = false;
   let refractDirty = true;
   let reflectDirty = true;
+  let settlePending = false;
   let reflectExclude = null;
+  let refractOnlyHide = null;
   let skyReflUniform = null;
 
   mesh.update = (rend, scene, camera, dt, skyRefreshed = false) => {
@@ -1413,8 +1427,9 @@ export function createMeadowPond(sunDir, renderer) {
       }
     }
 
-    // On-Demand Planar Water Reflections (Freeze When Idle -> 0 ms idle reflection cost!):
-    // Track camera position/quaternion + fov + sun direction; skip reflection pass completely when idle!
+    // On-Demand Planar Water Reflections + Alternate-Frame Orbit Throttling + Idle Settle Snap:
+    // Idle frames do 0 refract/reflect renders; active orbit alternates refract (even) & reflect (odd);
+    // first idle frame after orbit stops snaps any skipped pass fresh immediately!
     const fIdx = reflFrame++;
     camera.updateMatrixWorld();
     const posEpsSq = 4e-6;
@@ -1430,25 +1445,52 @@ export function createMeadowPond(sunDir, renderer) {
       prevCamQuat.copy(camera.quaternion);
       prevSunDir.copy(curSun);
       lastCamFov = camera.fov;
-      hasFirstRefl = true;
-      refractDirty = true;
-      reflectDirty = true;
+      if (!hasFirstRefl) {
+        hasFirstRefl = true;
+        refractDirty = true;
+        reflectDirty = true;
+        settlePending = false;
+      } else {
+        refractDirty = true;
+        reflectDirty = true;
+        settlePending = true;
+      }
     }
 
-    const doRefract = (fIdx === 0) || refractDirty;
-    const doReflect = (fIdx === 0) || !!skyRefreshed || reflectDirty;
+    let doRefract = false;
+    let doReflect = false;
+    if (fIdx === 0) {
+      doRefract = true;
+      doReflect = true;
+    } else if (camMoved) {
+      doRefract = refractDirty && ((fIdx & 1) === 0);
+      doReflect = (reflectDirty && ((fIdx & 1) === 1)) || !!skyRefreshed;
+    } else if (settlePending || refractDirty || reflectDirty || skyRefreshed) {
+      doRefract = refractDirty;
+      doReflect = reflectDirty || !!skyRefreshed;
+      settlePending = false;
+    }
 
     if (doRefract) {
       refractDirty = false;
       mesh.visible = false;
       if (reflectExclude) reflectExclude.visible = false;
+      if (refractOnlyHide) {
+        for (let i = 0; i < refractOnlyHide.length; i++) refractOnlyHide[i].visible = false;
+      }
       if (skyReflUniform) skyReflUniform.value = 1.0;
       const prevTargetRefr = rend.getRenderTarget();
+      const prevShadowNeedsUpdate = rend.shadowMap.needsUpdate;
+      rend.shadowMap.needsUpdate = false; // Never bake shadow map while trees.group is hidden in refract pass!
       rend.setRenderTarget(refractTarget);
       rend.clear();
       rend.render(scene, camera);
+      rend.shadowMap.needsUpdate = prevShadowNeedsUpdate;
       rend.setRenderTarget(prevTargetRefr);
       if (skyReflUniform) skyReflUniform.value = 0.0;
+      if (refractOnlyHide) {
+        for (let i = 0; i < refractOnlyHide.length; i++) refractOnlyHide[i].visible = true;
+      }
       if (reflectExclude) reflectExclude.visible = true;
       mesh.visible = true;
     }
@@ -1487,6 +1529,7 @@ export function createMeadowPond(sunDir, renderer) {
     isSimAwake: () => simWakeTimer > 0,
     getReflectionRenderCount: () => reflectionRenderCount,
     setReflectExclude: (obj) => { reflectExclude = obj; },
+    setRefractOnlyHide: (arr) => { refractOnlyHide = arr; },
     setSkyReflUniform: (u) => { skyReflUniform = u; },
   };
 }
