@@ -106,7 +106,8 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
     uprightCylBillboard = false,
   } = opts;
 
-  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v55-p7-${cacheTag}`;
+  const useBakedShadow = cameraSmartLod3D || wallToWall3D;
+  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v56-p10-${cacheTag}`;
   const hazeColor = new THREE.Color('#b8d8f0');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -219,7 +220,7 @@ uniform float uTime;
 uniform float uWindAmp;
 uniform float uHScale;
 ${(cameraSmartLod3D || wallToWall3D) ? 'uniform sampler2D uTerrainMap;\n' : ''}${(cameraSmartLod3D || wallToWall3D) ? 'uniform vec3 uLodOut;\nuniform vec4 uRingAIn;\nuniform float uRingAInJit;\n' : ''}${wallToWall3D ? 'uniform vec3 uWallThin;\nattribute float aHash;\n' : ''}${(cameraSmartLod3D || wallToWall3D || lodFadeOut || lodFadeIn) ? 'uniform float uPatchSize;\nuniform float uFwdBiasMul;' : ''}
-${wallToWall3D ? 'varying float vOakCanopySun;' : ''}
+${useBakedShadow ? 'varying float vOakCanopySun;' : ''}
 ${(bladeViewFatten || wallToWall3D) ? 'attribute float aBladeSide;\nattribute vec2 aBladeAxis;' : ''}
 uniform float uWaterY;
 uniform sampler2D uBakedGround;
@@ -258,23 +259,31 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
           mfHash(rawWrappedXZ * 1.37 + tileCell * 29.1 + vec2(-11.4, 5.9)) - 0.5
         ) * 0.32;
         vec2 wrappedXZ = rawWrappedXZ + aperiodicOff;
-        vec2 terrUv = clamp(vec2((wrappedXZ.x + 115.0) / 230.0, (wrappedXZ.y + 173.0) / 210.0), vec2(0.002), vec2(0.998));
-        vec4 terrSample = texture2D(uTerrainMap, terrUv);
-        float groundY = terrSample.r;
-        float pondSd = terrSample.g;
+        vec2 toInstXZ = wrappedXZ - cameraPosition.xz;
+        float camInstDistXZ = length(toInstXZ);
+        bool behindCamCulled = (horizLen > 0.35) && (camInstDistXZ > 2.2) && (dot(toInstXZ / max(camInstDistXZ, 1e-4), camFwdXZ) < -0.25);
+        float patchDistXZ = length(wrappedXZ - patchCenterXZ);
+        bool boundsCulled = behindCamCulled || (wrappedXZ.y < -68.0) || (wrappedXZ.y > 26.0) || (abs(wrappedXZ.x) > 58.0) || (patchDistXZ > uLodOut.y + uLodOut.z * 0.55);
+        float groundY = 0.0;
+        float pondSd = -1.0;
+        if (!boundsCulled) {
+          vec2 terrUv = clamp(vec2((wrappedXZ.x + 115.0) / 230.0, (wrappedXZ.y + 173.0) / 210.0), vec2(0.002), vec2(0.998));
+          vec4 terrSample = texture2D(uTerrainMap, terrUv);
+          groundY = terrSample.r;
+          pondSd = terrSample.g;
+        }
         vec3 wrapDelta = vec3(wrappedXZ.x - baseXZ.x, groundY - 0.05, wrappedXZ.y - baseXZ.y);
         vec3 instOrigin = vec3(wrappedXZ.x, groundY - 0.05, wrappedXZ.y);
         float camInstDist = length(cameraPosition - vec3(wrappedXZ.x, groundY, wrappedXZ.y));
-        float patchDistXZ = length(wrappedXZ - patchCenterXZ);
         float minShoreSd = (wrappedXZ.y < -1.0) ? 0.48 : 0.14;
         float minShoreY  = (wrappedXZ.y < -1.0) ? 0.18 : 0.03;
-        bool smartCulled = (pondSd < minShoreSd) || (groundY < minShoreY) || (wrappedXZ.y < -68.0) || (wrappedXZ.y > 26.0) || (abs(wrappedXZ.x) > 58.0);
+        bool smartCulled = boundsCulled || (pondSd < minShoreSd) || (groundY < minShoreY);
         float shoreTaper = smoothstep(minShoreSd, minShoreSd + 0.32, pondSd);` : `vec3 instOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         float camInstDist = length(cameraPosition - instOrigin);
-        ${(lodFadeOut || lodFadeIn) ? 'float patchDistXZ = length(instOrigin.xz - patchCenterXZ);' : ''}`}
-        ${(cameraSmartLod3D || wallToWall3D || lodFadeOut || lodFadeIn) ? `vec2 toInstXZ = instOrigin.xz - cameraPosition.xz;
+        ${(lodFadeOut || lodFadeIn) ? 'float patchDistXZ = length(instOrigin.xz - patchCenterXZ);' : ''}
+        ${(wallToWall3D || lodFadeOut || lodFadeIn) ? `vec2 toInstXZ = instOrigin.xz - cameraPosition.xz;
         float camInstDistXZ = length(toInstXZ);
-        bool behindCamCulled = (horizLen > 0.35) && (camInstDistXZ > 2.2) && (dot(toInstXZ / max(camInstDistXZ, 1e-4), camFwdXZ) < -0.32);` : ''}
+        bool behindCamCulled = (horizLen > 0.35) && (camInstDistXZ > 2.2) && (dot(toInstXZ / max(camInstDistXZ, 1e-4), camFwdXZ) < -0.32);` : ''}`}
         ${bladeViewFatten ? `{
           // Ghost of Tsushima view-space edge-on blade fattening: keeps every 3D blade unbroken & curvy from every angle!
           vec3 bladeRootSideW = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * vec3(aBladeAxis.x, 0.0, aBladeAxis.y));
@@ -303,7 +312,7 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
         }` : ''}
         vPetalFade = ${fadeFarDist ? '(1.0 - smoothstep(16.0, 34.0, camInstDist)) * smoothstep(5.4, 6.8, camInstDist)' : '1.0'};
         vOakAO = ${petalShading ? '1.0' : '(uUseBakedGround > 0.5 ? 1.0 : getOakTrunkContactAO(instOrigin))'};
-        ${wallToWall3D ? 'vOakCanopySun = 1.0;' : ''}
+        ${useBakedShadow ? 'vOakCanopySun = 1.0;' : ''}
         vCloudShadow = 1.0;
         ${grazingFix ? `vec3 viewDirInst = normalize(cameraPosition - instOrigin);
         float topDownAmt = smoothstep(0.32, 0.82, abs(viewDirInst.y));
@@ -365,7 +374,7 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
         }` : ''}
         ${taperFarHill ? 'float instJit = (mfHash(instOrigin.xz * 0.73 + vec2(11.3, -7.1)) - 0.5) * 14.0; float contourWave = (mfNoise(instOrigin.xz * 0.045) - 0.5) * 9.0; float hillTaper = 1.0 - smoothstep(56.0, 74.0, -instOrigin.z + instJit + contourWave); vHillTaper = hillTaper; if (hillTaper < 0.025) { transformed = vec3(0.0); } else { transformed.y *= hillTaper; transformed.xz *= mix(0.15, 1.0, sqrt(hillTaper)); }' : 'vHillTaper = 1.0;'}
         if (dot(transformed, transformed) > 1e-6) {
-          vCloudShadow = getVolumetricCloudShadow(instOrigin);
+          vCloudShadow = (uUseBakedGround > 0.5) ? 1.0 : getVolumetricCloudShadow(instOrigin);
           float bend = vFolH * (0.4 + 0.6 * vFolH);
           ${cameraSmartLod3D ? `{
             float flowAngW = mfNoise(instOrigin.xz * 0.16) * 6.2831853
@@ -399,7 +408,7 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
         #endif
         mvPosition.xyz += wrapDelta;
         mvPosition = modelViewMatrix * mvPosition;
-        gl_Position = projectionMatrix * mvPosition;
+        gl_Position = (dot(transformed, transformed) <= 1e-6) ? vec4(2.0, 2.0, 2.0, 1.0) : (projectionMatrix * mvPosition);
       ` : (uprightCylBillboard ? /* glsl */ `
         vec3 bbAxisRaw = vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]);
         float bbAxisLen = length(bbAxisRaw);
@@ -441,8 +450,8 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
           if (uUseBakedGround > 0.5) {
             vec2 bakedUvF = clamp(vec2((vFolWorldPos.x + 64.0) / 128.0, (36.0 - vFolWorldPos.z) / 128.0), vec2(0.002), vec2(0.998));
             vec4 bgTap = texture2D(uBakedGround, bakedUvF);
-            vExactLandCol = bgTap.rgb * mix(vec3(0.76, 0.86, 0.94), vec3(1.0), vCloudShadow);
-            ${wallToWall3D ? 'vOakCanopySun = bgTap.a;' : ''}
+            vExactLandCol = bgTap.rgb;
+            ${useBakedShadow ? 'vOakCanopySun = bgTap.a;' : ''}
           } else {
             vExactLandCol = evalSharedMeadowLandAlbedo(instOrigin, camInstDist, uWaterY, vCloudShadow);
           }
@@ -493,7 +502,7 @@ varying vec3 vTerrainSlopeNorm;
 varying float vFolU;
         varying float vPetalFade;
         varying float vOakAO;
-        ${wallToWall3D ? 'varying float vOakCanopySun;' : ''}
+        ${useBakedShadow ? 'varying float vOakCanopySun;' : ''}
         varying vec3 vMacroTint;
         varying float vHillTaper;
         varying float vCloudShadow;
@@ -560,10 +569,10 @@ ${fragNormalOverride}`)
       .replace('#include <lights_fragment_end>', /* glsl */ `
         #include <lights_fragment_end>
         {
-          ${wallToWall3D ? 'reflectedLight.directDiffuse *= mix(0.16, 1.0, vOakCanopySun);' : ''}
+          ${useBakedShadow ? 'reflectedLight.directDiffuse *= mix(0.16, 1.0, vOakCanopySun); reflectedLight.directSpecular *= vOakCanopySun;' : ''}
           float dirLumaF = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
           float baseLumaF = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.01);
-          float sunLitMask = smoothstep(baseLumaF * 0.12, baseLumaF * 0.46, dirLumaF)${wallToWall3D ? ' * vOakCanopySun' : ''};
+          float sunLitMask = smoothstep(baseLumaF * 0.12, baseLumaF * 0.46, dirLumaF)${useBakedShadow ? ' * vOakCanopySun' : ''};
           float inCastShadowF = 1.0 - sunLitMask;
 
           vec3 fV2 = fV;
@@ -934,7 +943,8 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     }
     const inst = new THREE.InstancedMesh(geo, mat, targetCount);
     inst.castShadow = false;
-    inst.receiveShadow = true;
+    inst.receiveShadow = false; // Baked 2048x2048 PCF shadows sampled via uBakedGround.a (0 live PCF lookups!)
+    inst.renderOrder = 4;
     inst.frustumCulled = false; // Essential: world-locked GPU wrap moves clumps around live cameraPosition.xz!
     for (let i = 0; i < targetCount; i++) {
       const [gx, gy] = allCells[i];
@@ -1189,6 +1199,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     chunkInst.frustumCulled = true;
     chunkInst.castShadow = false;
     chunkInst.receiveShadow = false;
+    chunkInst.renderOrder = 5;
 
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -1372,7 +1383,8 @@ export function createMeadowFoliage(sunDir, windUniforms) {
         vec3 rockNEnd = normalize(vRockWorldNorm);
         float coolUnder = smoothstep(0.25, -0.55, rockNEnd.y);
         reflectedLight.indirectDiffuse *= mix(vec3(0.96, 0.96, 0.94), vec3(0.84, 0.94, 1.08), coolUnder);
-      `);
+      `)
+;
   };
   const rockSpots = [];
   // 4 natural asymmetric Lake District boulder outcrops with wide grassy/shingle gaps (zero pearl-necklace ring!)
@@ -1419,6 +1431,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockSpots.length);
   rockInst.castShadow = false;
   rockInst.receiveShadow = true;
+  rockInst.renderOrder = 2;
   rockSpots.forEach((rk, i) => {
     dummy.position.set(rk.x, rk.y, rk.z);
     dummy.rotation.set((rng() - 0.5) * 0.55, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.55);
