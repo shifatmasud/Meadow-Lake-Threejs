@@ -583,7 +583,7 @@ export function createMeadowTerrain(sunDir) {
 
   const hazeCool = new THREE.Color('#b8d8f0'); // Crisp daytime cerulean aerial perspective haze
   const hazeWarm = new THREE.Color('#e2f0fa'); // Luminous sunlit horizon mist
-  material.customProgramCacheKey = () => `meadow-terrain-pastoral-v51-p6-${isMobileTerr ? 'm' : 'd'}`;
+  material.customProgramCacheKey = () => `meadow-terrain-pastoral-v52-p7-${isMobileTerr ? 'm' : 'd'}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uWaterY = { value: WATER_LEVEL };
@@ -684,6 +684,22 @@ export function createMeadowTerrain(sunDir) {
           } else {
             diffuseColor.rgb = bakedCol;
           }
+          // Close-up procedural turf micro-grain (+/-5.5% at camDist < 12m) & shoreline pebble grain (eliminates flat-clay ground look!)
+          float nearCamT = ${isMobileTerr ? 'vTerrainCamDist' : 'length(cameraPosition - vTerrainWorldPos)'};
+          if (nearCamT < 12.0) {
+            float nearMaskT = 1.0 - smoothstep(4.5, 12.0, nearCamT);
+            float isShoreT = 1.0 - smoothstep(uWaterY + 0.10, uWaterY + 0.34, vTerrainWorldPos.y);
+            if (isShoreT > 0.05) {
+              vec3 shorePebT = texture2D(uBedDiff, vTerrainWorldPos.xz * 1.95).rgb;
+              float pebLT = dot(shorePebT, vec3(0.299, 0.587, 0.114));
+              float pebModT = mix(0.74, 1.26, clamp((pebLT - 0.14) * 2.6 + 0.5, 0.0, 1.0));
+              diffuseColor.rgb *= mix(1.0, pebModT, isShoreT * nearMaskT * 0.85);
+            }
+            float mg1 = sNoise(vTerrainWorldPos.xz * 14.0);
+            float mg2 = sNoise(vTerrainWorldPos.xz * 34.0 + vec2(3.7, -2.1));
+            float turfMicro = mix(0.945, 1.055, mg1 * 0.58 + mg2 * 0.42);
+            diffuseColor.rgb *= mix(1.0, turfMicro, nearMaskT * (1.0 - isShoreT * 0.75));
+          }
         } else {
           vec2 uvA = vTerrainWorldPos.xz * 0.42;
           float distCam = length(cameraPosition - vTerrainWorldPos);
@@ -751,7 +767,7 @@ export function createMeadowTerrain(sunDir) {
           float cobbleNoiseT = sNoise(vTerrainWorldPos.xz * 4.8 + vec2(1.3, -2.1)) * 0.58 + sNoise(vTerrainWorldPos.xz * 11.5 - vec2(3.7, 1.9)) * 0.42;
           vec3 wetMarginCol = mix(siltDark, siltLight, clamp(bedLumaT * 1.25 + (cobbleNoiseT - 0.5) * 0.40, 0.0, 1.0)) * mix(0.76, 1.08, smoothstep(0.24, 0.76, cobbleNoiseT));
           // Sunlit littoral shelf: #7a5e40-#9c7f58 linear (coppery-ochre / weathered russet-brown shingle/sand)
-          vec3 ochreSandCol = mix(vec3(0.197, 0.111, 0.048), vec3(0.338, 0.216, 0.096), clamp(sandLumaT * 1.15 + bedLumaT * 0.45 + (siltFbm - 0.5) * 0.34, 0.0, 1.0));
+          vec3 ochreSandCol = mix(vec3(0.068, 0.056, 0.042), vec3(0.138, 0.114, 0.082), clamp(sandLumaT * 0.85 + bedLumaT * 0.65 + (siltFbm - 0.5) * 0.34, 0.0, 1.0));
           float stoneMaskT = smoothstep(0.50, 0.78, cobbleNoiseT * 0.65 + bedLumaT * 0.55);
           float stoneTypeT = smoothstep(0.34, 0.66, sNoise(vTerrainWorldPos.xz * 2.6 + vec2(-2.4, 3.8)));
           // Olive-mossy (#4c523b) & cool blue-grey slate stones (#5d6366) in linear RGB
@@ -991,7 +1007,7 @@ export function createMeadowTerrain(sunDir) {
           float deepZoneT = smoothstep(0.88, 1.32, subDepthT);
           float cobbleNoiseT = bNoise(wp.xz * 4.8 + vec2(1.3, -2.1)) * 0.58 + bNoise(wp.xz * 11.5 - vec2(3.7, 1.9)) * 0.42;
           vec3 wetMarginCol = mix(siltDark, siltLight, clamp(bedLumaT * 1.25 + (cobbleNoiseT - 0.5) * 0.40, 0.0, 1.0)) * mix(0.76, 1.08, smoothstep(0.24, 0.76, cobbleNoiseT));
-          vec3 ochreSandCol = mix(vec3(0.197, 0.111, 0.048), vec3(0.338, 0.216, 0.096), clamp(sandLumaT * 1.15 + bedLumaT * 0.45 + (siltFbm - 0.5) * 0.34, 0.0, 1.0));
+          vec3 ochreSandCol = mix(vec3(0.068, 0.056, 0.042), vec3(0.138, 0.114, 0.082), clamp(sandLumaT * 0.85 + bedLumaT * 0.65 + (siltFbm - 0.5) * 0.34, 0.0, 1.0));
           float stoneMaskT = smoothstep(0.50, 0.78, cobbleNoiseT * 0.65 + bedLumaT * 0.55);
           float stoneTypeT = smoothstep(0.34, 0.66, bNoise(wp.xz * 2.6 + vec2(-2.4, 3.8)));
           vec3 stoneColT = mix(vec3(0.070, 0.083, 0.040), vec3(0.109, 0.125, 0.133), stoneTypeT);
@@ -1396,13 +1412,22 @@ export function createMeadowPond(sunDir, renderer) {
           bakedShoreBed = bgBedTap.rgb * bedLight;
           canopySun = mix(canopySun, bakedSunVis, 0.65);
         }
-        float shoreContinuity = 1.0 - smoothstep(0.08, 0.52, depth);
+        // Crisp Poly Haven pebble/shingle micro-texture right at 0-0.25m waterline (zero blurry brown rubber ribbon!)
+        vec3 shorePebTex = texture(uPondBedDiff, refrXZ * 1.95).rgb;
+        float shorePebLuma = dot(shorePebTex, vec3(0.299, 0.587, 0.114));
+        float shorePebSharp = clamp((shorePebLuma - 0.14) * 2.8 + 0.5, 0.0, 1.0);
+        vec3 crispBakedBank = bakedShoreBed * mix(0.74, 1.26, shorePebSharp);
+        float shoreContinuity = 1.0 - smoothstep(0.03, 0.26, depth);
 
         if (uIsMobile > 0.5) {
-          // Fast & physical mobile refracted shore bed: uBakedGround seamless continuation + subtle sunlit shallow pebble warmth
-          vec3 shallowWarmth = mix(bakedShoreBed, bakedShoreBed * vec3(1.18, 1.06, 0.86) + vec3(0.032, 0.024, 0.012), smoothstep(0.08, 0.38, depth) * (1.0 - smoothstep(0.55, 1.15, depth)));
-          vec3 deepFloor = vec3(0.006, 0.014, 0.013);
-          submergedBed = mix(shallowWarmth, deepFloor, smoothstep(0.65, 1.25, depth));
+          // Crisp mobile refracted shingle/pebble bed blended seamlessly from damp earthy bank into clear shallow water
+          vec3 wetShingleBed = mix(vec3(0.034, 0.029, 0.023), vec3(0.118, 0.102, 0.078), shorePebSharp);
+          wetShingleBed *= mix(vec3(0.85), shorePebTex / max(shorePebLuma, 0.06), 0.42);
+          vec3 bedLightM = mix(vec3(0.38, 0.44, 0.50), vec3(1.18, 1.14, 1.04), canopySun);
+          vec3 litShingleM = wetShingleBed * bedLightM;
+          vec3 shallowBedM = mix(litShingleM, crispBakedBank, shoreContinuity * 0.72);
+          vec3 deepFloor = vec3(0.006, 0.013, 0.013);
+          submergedBed = mix(shallowBedM, deepFloor, smoothstep(0.52, 1.22, depth));
         } else {
           vec2 refrOffset = (N.xz * 0.042 + simN * 0.14) * shoreEdgeFade;
           vec2 refrUV = clamp(screenUV + refrOffset, vec2(0.004), vec2(0.996));
@@ -1418,13 +1443,13 @@ export function createMeadowPond(sunDir, renderer) {
           float underLuma = dot(sceneUnderLinear, vec3(0.299, 0.587, 0.114));
           bool shoreBleed = invalidRefr || (depth < 0.52 && underLuma > 0.24);
           vec3 detailedBed = shoreBleed ? physBedLin : mix(sceneUnderLinear, physBedLin, 0.62);
-          // Seamless refracted land-into-bed transition right around the shallow shoreline
-          submergedBed = mix(detailedBed, bakedShoreBed, shoreContinuity * 0.72);
+          // Seamless crisp pebble-modulated bank-to-bed transition right at 0-0.25m waterline
+          submergedBed = mix(detailedBed, crispBakedBank, shoreContinuity * 0.45);
         }
       }
 
-      // Depth-gate sunlit golden caustics strictly to shallow littoral shelf (0.04 < depth < 1.15)
-      if (depth > 0.04 && depth < 1.15) {
+      // Depth-gate subtle organic sunlit caustics strictly to shallow littoral shelf (0.05 < depth < 1.05)
+      if (depth > 0.05 && depth < 1.05) {
         float gpgpuCaus = 0.0;
         if (uIsMobile < 0.5) {
           vec3 causLight = normalize(vec3(L.x * 0.35, max(0.76, L.y + 0.48), L.z * 0.35));
@@ -1438,10 +1463,14 @@ export function createMeadowPond(sunDir, renderer) {
         float sunInc = clamp(dot(N, L), 0.25, 1.0);
         float sharpCaus;
         if (uIsMobile > 0.5) {
-          float cTrig1 = 0.5 + 0.5 * sin(refrXZ.x * 5.2 + refrXZ.y * 4.1 + uTime * 1.15);
-          float cTrig2 = 0.5 + 0.5 * cos(refrXZ.x * 4.3 - refrXZ.y * 5.8 - uTime * 0.95);
-          float filA = pow(cTrig1 * cTrig2, 3.2);
-          sharpCaus = filA * 0.36 * (0.65 + 0.55 * sunInc);
+          // Organic domain-warped dual-angle ridged caustic web (zero repeating sin*cos polka dots!)
+          float wM = (noise(refrXZ * 1.35 + vec2(uTime * 0.14, -uTime * 0.11)) - 0.5) * 0.36;
+          vec2 cM1 = (refrXZ + vec2(wM, -wM * 0.8)) * 3.1 + vec2(uTime * 0.16, -uTime * 0.13);
+          vec2 cM2 = mat2(0.766, -0.643, 0.643, 0.766) * (refrXZ - vec2(wM * 0.7, wM)) * 4.7 + vec2(-uTime * 0.14, uTime * 0.18);
+          float rM1 = 1.0 - abs(noise(cM1) * 2.0 - 1.0);
+          float rM2 = 1.0 - abs(noise(cM2) * 2.0 - 1.0);
+          float filM = pow(clamp(rM1 * 0.54 + rM2 * 0.46, 0.0, 1.0), 6.5);
+          sharpCaus = filM * 0.20 * (0.65 + 0.55 * sunInc);
         } else {
           vec2 cWarp = vec2(
             noise(refrXZ * 1.45 + vec2(uTime * 0.15, -uTime * 0.12)) - 0.5,
@@ -1457,22 +1486,22 @@ export function createMeadowPond(sunDir, renderer) {
           float filA = pow(clamp(r1 * 0.52 + r2 * 0.48, 0.0, 1.0), 7.0);
           float filB = pow(clamp(r2 * 0.50 + r3 * 0.50, 0.0, 1.0), 7.5);
           float filBroad = pow(clamp(rBroad * 0.62 + r1 * 0.38, 0.0, 1.0), 5.5) * 0.34;
-          sharpCaus = (filA * 0.58 + filB * 0.50 + filBroad) * 0.40 * causScaleBreak * (0.65 + 0.55 * sunInc);
+          sharpCaus = (filA * 0.58 + filB * 0.50 + filBroad) * 0.30 * causScaleBreak * (0.65 + 0.55 * sunInc);
         }
-        float causDepthMask = smoothstep(0.04, 0.16, depth) * (1.0 - smoothstep(0.75, 1.15, depth));
+        float causDepthMask = smoothstep(0.05, 0.20, depth) * (1.0 - smoothstep(0.65, 1.05, depth));
         float causShadowAtten = mix(0.16, 1.0, smoothstep(0.18, 0.88, canopySun));
-        submergedBed += vec3(1.18, 1.04, 0.72) * (gpgpuCaus * 0.22 + sharpCaus * 1.05) * causDepthMask * causShadowAtten;
+        submergedBed += vec3(1.06, 0.98, 0.80) * (gpgpuCaus * 0.20 + sharpCaus * 0.85) * causDepthMask * causShadowAtten;
       }
 
-      // Physical Beer-Lambert absorption: crystal-clear refracted shallow shore bed (0.02-0.55m) -> deep clear Lakeland tarn (>0.65m)
+      // Colorless Beer-Lambert clear-water attenuation (adapted from forest-river-threejs: crystal-clear shallow pebbles -> deep natural tarn)
       float opticalPath = depth / max(0.36, abs(V.y));
-      vec3 sigmaAbs = vec3(1.05, 0.56, 0.48);
-      vec3 transmittance = exp(-sigmaAbs * opticalPath * 1.16);
+      vec3 sigmaAbs = vec3(0.84, 0.64, 0.68);
+      vec3 transmittance = exp(-sigmaAbs * opticalPath * 1.08);
 
-      // Volumetric Underwater In-Scattering: clear sunlit shallows -> rich clear deep Lakeland tarn
+      // Subtle natural clear-water in-scattering (zero muddy dye)
       float sunElev = clamp(L.y, 0.0, 1.0);
       float sunScatter = clamp(0.24 + 0.36 * max(dot(-V, L), 0.0) + 0.40 * (1.0 - smoothstep(0.22, 1.35, depth)), 0.0, 1.0);
-      vec3 scatterCol = mix(vec3(0.008, 0.024, 0.032), vec3(0.026, 0.052, 0.034), sunScatter) * (0.76 + 0.24 * sunElev);
+      vec3 scatterCol = mix(vec3(0.008, 0.020, 0.026), vec3(0.018, 0.036, 0.028), sunScatter) * (0.76 + 0.24 * sunElev);
       vec3 underwaterCol = submergedBed * transmittance + scatterCol * (vec3(1.0) - transmittance);
       float shoreContactAO = mix(0.92, 1.0, smoothstep(0.0, 0.18, depth));
       vec3 linearRefr = underwaterCol * shoreContactAO;
