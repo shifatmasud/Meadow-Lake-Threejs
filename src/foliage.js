@@ -112,7 +112,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
     uprightCylBillboard = false,
   } = opts;
 
-  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v53-p5-${cacheTag}-${isMobile ? 'm' : 'd'}`;
+  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v54-p6-${cacheTag}-${isMobile ? 'm' : 'd'}`;
   const hazeColor = new THREE.Color('#b8d8f0');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -191,7 +191,7 @@ normal = vec3(0.0, 0.0, 1.0);`;
     } else if (normalMode === 'vfold3d') {
       fragNormalOverride = `vec3 bentN = normalize(vFolWorldNorm);
 bentN.y = max(bentN.y, 0.48);
-vec3 bladeN = normalize(mix(vec3(0.0, 1.0, 0.0), normalize(bentN), 0.44));
+vec3 bladeN = normalize(mix(vec3(0.0, 1.0, 0.0), normalize(bentN), 0.26));
 float farNormBlend = smoothstep(${isMobile ? '5.5, 18.0' : '7.5, 24.0'}, vFolXzDist);
 float rootNormBlend = smoothstep(0.0, 0.30, vFolH) * mix(1.0, 0.12, farNormBlend);
 vec3 folShadeN = normalize(mix(normalize(vTerrainSlopeNorm), bladeN, rootNormBlend));
@@ -226,7 +226,7 @@ uniform float uTime;
 uniform float uWindAmp;
 uniform float uHScale;
 ${(cameraSmartLod3D || wallToWall3D) ? 'uniform sampler2D uTerrainMap;\n' : ''}${(cameraSmartLod3D || wallToWall3D) ? 'uniform vec3 uLodOut;\nuniform vec4 uRingAIn;\nuniform float uRingAInJit;\n' : ''}${wallToWall3D ? 'uniform vec3 uWallThin;\nattribute float aHash;\n' : ''}${(cameraSmartLod3D || wallToWall3D || lodFadeOut || lodFadeIn) ? 'uniform float uPatchSize;\nuniform float uFwdBiasMul;' : ''}
-${isLambertMobile ? 'uniform vec3 uSunDir;\nvarying float vOakCanopySun;' : ''}
+${isLambertMobile ? 'uniform vec3 uSunDir;\n' : ''}${(isLambertMobile || wallToWall3D) ? 'varying float vOakCanopySun;' : ''}
 ${(bladeViewFatten || wallToWall3D) ? 'attribute float aBladeSide;\nattribute vec2 aBladeAxis;' : ''}
 uniform float uWaterY;
 uniform sampler2D uBakedGround;
@@ -340,7 +340,7 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
         }` : ''}
         vPetalFade = ${fadeFarDist ? '(1.0 - smoothstep(16.0, 34.0, camInstDist)) * smoothstep(5.4, 6.8, camInstDist)' : '1.0'};
         vOakAO = ${(petalShading || isLambertMobile) ? '1.0' : '(uUseBakedGround > 0.5 ? 1.0 : getOakTrunkContactAO(instOrigin))'};
-        ${isLambertMobile ? 'vOakCanopySun = 1.0;' : ''}
+        ${(isLambertMobile || wallToWall3D) ? 'vOakCanopySun = 1.0;' : ''}
         vCloudShadow = 1.0;
         ${grazingFix ? `vec3 viewDirInst = normalize(cameraPosition - instOrigin);
         float topDownAmt = smoothstep(0.32, 0.82, abs(viewDirInst.y));
@@ -486,10 +486,10 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
           float hU = texture2D(uTerrainMap, tUvC + vec2(0.0, 1.0 / 210.0)).r;
           vTerrainSlopeNorm = normalize(vec3(hL - hR, 2.0, hD - hU));`}
           if (uUseBakedGround > 0.5) {
-            vec2 bakedUvF = clamp(vec2((instOrigin.x + 64.0) / 128.0, (36.0 - instOrigin.z) / 128.0), vec2(0.002), vec2(0.998));
+            vec2 bakedUvF = clamp(vec2((vFolWorldPos.x + 64.0) / 128.0, (36.0 - vFolWorldPos.z) / 128.0), vec2(0.002), vec2(0.998));
             vec4 bgTap = texture2D(uBakedGround, bakedUvF);
             vExactLandCol = bgTap.rgb * mix(vec3(0.76, 0.86, 0.94), vec3(1.0), vCloudShadow);
-            ${isLambertMobile ? 'vOakCanopySun = bgTap.a;' : ''}
+            ${(isLambertMobile || wallToWall3D) ? 'vOakCanopySun = bgTap.a;' : ''}
           } else {
             vExactLandCol = evalSharedMeadowLandAlbedo(instOrigin, camInstDist, uWaterY, vCloudShadow);
           }
@@ -518,7 +518,7 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
           float mgMask = smoothstep(4.0, 18.0, -instOrigin.z);
           float farMatch = smoothstep(48.0, 66.0, -instOrigin.z);
           mt = mix(mt, vec3(1.0), farMatch * 0.82);
-          mt *= mix(vec3(1.0), mix(vec3(0.82, 0.90, 0.98), vec3(0.96, 1.00, 0.96), smoothstep(0.55, 0.96, vFolH)), fgMask);
+          mt *= mix(vec3(1.0), mix(vec3(0.98, 1.00, 0.96), vec3(0.96, 1.00, 0.96), smoothstep(0.55, 0.96, vFolH)), fgMask);
           mt *= mix(vec3(1.0), vec3(0.98, 1.01, 1.02), mgMask);
           vMacroTint = mt;
         }` : 'vMacroTint = vec3(1.0);'}
@@ -542,7 +542,7 @@ varying vec3 vTerrainSlopeNorm;
 varying float vFolU;
         varying float vPetalFade;
         varying float vOakAO;
-        ${isLambertMobile ? 'varying float vOakCanopySun;' : ''}
+        ${(isLambertMobile || wallToWall3D) ? 'varying float vOakCanopySun;' : ''}
         varying vec3 vMacroTint;
         varying float vHillTaper;
         varying float vCloudShadow;
@@ -567,9 +567,9 @@ ${fragNormalOverride}`)
         float farLandBlend = ${petalShading ? '0.0' : (normalMode === 'vfold3d' ? 'farNormBlend' : `smoothstep(${isMobile ? '5.5, 18.0' : '7.5, 24.0'}, vFolXzDist)`)};
         float detailKeep   = ${petalShading ? '1.0' : `(1.0 - smoothstep(${isMobile ? '4.5, 14.0' : '5.5, 17.5'}, vFolXzDist))`};
         float farTuftLift = ${petalShading ? '0.0' : 'max(smoothstep(48.0, 66.0, -vFolWorldPos.z), 1.0 - smoothstep(0.10, 0.85, vHillTaper))'};
-        float selfAO = mix(${petalShading ? '0.54, 1.10' : (normalMode === 'vfold3d' ? '0.44, 1.26' : '0.88, 1.12')}, smoothstep(${normalMode === 'vfold3d' ? '0.06' : '0.0'}, ${petalShading ? '0.72' : (normalMode === 'vfold3d' ? '0.74' : '0.68')}, vFolH));
+        float selfAO = mix(${petalShading ? '0.54, 1.10' : (normalMode === 'vfold3d' ? '0.68, 1.26' : '0.88, 1.12')}, smoothstep(${normalMode === 'vfold3d' ? '0.06' : '0.0'}, ${petalShading ? '0.72' : (normalMode === 'vfold3d' ? '0.74' : '0.68')}, vFolH));
         ${petalShading ? '' : 'selfAO = mix(1.0, selfAO, mix(0.10, 1.0, detailKeep)); selfAO = mix(selfAO, 1.10, farTuftLift * 0.96);'}
-        vec3 rootCoolTint = mix(${petalShading ? 'vec3(0.70, 0.74, 0.84)' : (normalMode === 'vfold3d' ? 'vec3(0.68, 0.76, 0.70)' : 'vec3(0.82, 0.92, 0.88)')}, vec3(1.0), smoothstep(0.0, 0.52, vFolH));
+        vec3 rootCoolTint = mix(${petalShading ? 'vec3(0.70, 0.74, 0.84)' : (normalMode === 'vfold3d' ? 'vec3(0.84, 0.90, 0.84)' : 'vec3(0.82, 0.92, 0.88)')}, vec3(1.0), smoothstep(0.0, 0.52, vFolH));
         ${petalShading ? '' : 'rootCoolTint = mix(vec3(1.0), rootCoolTint, mix(0.08, 1.0, detailKeep)); rootCoolTint = mix(rootCoolTint, vec3(0.98, 1.01, 1.02), farTuftLift);'}
         float cSh = vCloudShadow;
         ${petalShading ? 'float pLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); diffuseColor.rgb = mix(vec3(pLuma), diffuseColor.rgb, 0.83);' : ''}
@@ -577,13 +577,15 @@ ${fragNormalOverride}`)
         diffuseColor.rgb *= selfAO * rootCoolTint * mix(vec3(0.76, 0.86, 0.94), vec3(1.0), cSh) * effMacroTint;
         ${petalShading ? '' : (normalMode === 'vfold3d' ? `{
           // Damp per-instance color/texture variance tightly toward underlying land tone as horizontal XZ distance grows
-          diffuseColor.rgb = mix(vExactLandCol * mix(0.97, 1.05, vFolH), diffuseColor.rgb, mix(0.12, 1.0, detailKeep));
+          vec3 landGradCol = mix(vExactLandCol * mix(0.97, 1.05, vFolH), vExactLandCol * mix(0.90, 1.28, vFolH), detailKeep);
+          diffuseColor.rgb *= mix(1.0, 1.22, detailKeep * smoothstep(0.05, 0.45, vFolH));
+          diffuseColor.rgb = mix(landGradCol, diffuseColor.rgb, mix(0.12, 0.65, detailKeep));
           // Perceptual Blade-Splitting Trick (strictly near-camera; attenuated smoothly to 0 on mid/far slopes!)
           float sgU = max(0.0, 1.0 - abs(vFolU - 0.50) * 6.5);
           float splitGroove = sgU * sgU * smoothstep(0.06, 0.40, vFolH);
           float strandSide = smoothstep(0.42, 0.58, vFolU);
           vec3 dualStrandTint = mix(vec3(1.0), mix(vec3(0.92, 0.99, 0.98), vec3(1.04, 1.03, 0.95), strandSide), detailKeep);
-          diffuseColor.rgb *= dualStrandTint * mix(1.0, mix(1.0, 0.48, splitGroove), detailKeep);
+          diffuseColor.rgb *= dualStrandTint * mix(1.0, mix(1.0, 0.84, splitGroove), detailKeep);
           // Strong progressive XZ camera-distance grass-to-land blend (up to ~88-92% uBakedGround cohesion on far slopes):
           // Near camera: crisp individual 3D blades. Mid/far XZ: base, mid-blade & tips melt seamlessly into terrain albedo, shadows & AO.
           float rootBlend = smoothstep(0.0, mix(0.32, 0.86, farLandBlend), vFolH);
@@ -608,10 +610,10 @@ ${fragNormalOverride}`)
       .replace('#include <lights_fragment_end>', /* glsl */ `
         #include <lights_fragment_end>
         {
-          ${isLambertMobile ? 'reflectedLight.directDiffuse *= mix(0.26, 1.0, vOakCanopySun);' : ''}
+          ${(isLambertMobile || wallToWall3D) ? 'reflectedLight.directDiffuse *= mix(0.16, 1.0, vOakCanopySun);' : ''}
           float dirLumaF = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
           float baseLumaF = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.01);
-          float sunLitMask = smoothstep(baseLumaF * 0.12, baseLumaF * 0.46, dirLumaF)${isLambertMobile ? ' * vOakCanopySun' : ''};
+          float sunLitMask = smoothstep(baseLumaF * 0.12, baseLumaF * 0.46, dirLumaF)${(isLambertMobile || wallToWall3D) ? ' * vOakCanopySun' : ''};
           float inCastShadowF = 1.0 - sunLitMask;
 
           // Reuse deduplicated fV, fN, cSh, wrapL (and vertex-hoisted vFolBackDot on mobile!)
@@ -642,8 +644,8 @@ ${fragNormalOverride}`)
 
           // Lifted cool-pine-sky cast tree shadow floor matched 1:1 with terrain shadow floor (zero black crush)
           ${petalShading
-            ? 'reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.82, 0.90, 1.02), inCastShadowF);'
-            : 'float tipCalm = mix(1.0, 0.92, smoothstep(0.55, 1.0, vFolH) * inCastShadowF); float shadowFloorLiftF = mix(0.38, 0.0, sunLitMask); reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.80, 0.92, 1.04) * tipCalm, inCastShadowF); reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.010, 0.016, 0.012)) * (vec3(0.088, 0.138, 0.185) * 0.88 + vec3(0.045, 0.068, 0.026) * 0.50) * shadowFloorLiftF; reflectedLight.directDiffuse *= mix(0.84, 1.0, vOakAO); reflectedLight.indirectDiffuse *= mix(0.82, 1.0, vOakAO);'}
+            ? 'reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.94, 1.03, 1.12), inCastShadowF);'
+            : 'float tipCalm = mix(1.0, 0.92, smoothstep(0.55, 1.0, vFolH) * inCastShadowF); float shadowFloorLiftF = mix(0.38, 0.0, sunLitMask); reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.94, 1.03, 1.12) * tipCalm, inCastShadowF); reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.010, 0.016, 0.012)) * (vec3(0.088, 0.138, 0.185) * 0.88 + vec3(0.045, 0.068, 0.026) * 0.50) * shadowFloorLiftF; reflectedLight.directDiffuse *= mix(0.84, 1.0, vOakAO); reflectedLight.indirectDiffuse *= mix(0.82, 1.0, vOakAO);'}
         }
       `)
       .replace('#include <fog_fragment>', /* glsl */ `
