@@ -1,4 +1,4 @@
-# Visual Lock Registry — Meadow Lake Three.js (`26d1240` + `7a470a9` + `a5c69b1` + `1c2e428` + `1a0cb26` + Pass 8)
+# Visual Lock Registry — Meadow Lake Three.js (`26d1240` + `7a470a9` + `a5c69b1` + `1c2e428` + `1a0cb26` + Pass 8 + Pass 9)
 
 > **MANDATORY RULE:** **DO NOT MODIFY** any locked system, parameter, palette, shader block, or file region listed in this document unless the user explicitly asks to unlock it.
 >
@@ -9,6 +9,7 @@
 > - `1c2e428` / GitHub `62a3b7d` & `644814c` (`fix(daytime-p6): normalize front grass color, enable desktop grassInstB baked tree shadows & lift cool-sky shadows`)
 > - `1a0cb26` (`fix(daytime-p7): organic caustic web & clear shoreline pebbles, seamless grass root collar, weathered mossy granite boulders`)
 > - Pass 8 (`feat(daytime-p8): unified 1:1 desktop pipeline across mobile & desktop; mobile only caps DPR 0.90 + antialias: false`)
+> - Pass 9 (`feat(daytime-p9): port exact forest-river-threejs water shader & volumetric shore foam lips; remove fake static caustics`)
 
 ---
 
@@ -136,3 +137,13 @@
     1. `renderer` creation: `antialias: !isMobileDev` (mobile uses `antialias: false`).
     2. Pixel ratio cap: `Math.min(window.devicePixelRatio || 1, 0.90)` on mobile (`370×823` canvas on `412×915` viewport), `1.2` on desktop.
   - **Zero Extra Mobile Code:** All other mobile shader, geometry, texture, shadow, water, sky, and post-FX branches are removed. Both Desktop and Mobile run 1:1 identical `postRT` + `postMat` filmic post-processing (SSAO, 4-tap bloom, 5-tap FXAA, ACES filmic grade), `2048×2048` `PCFShadowMap`, full 1K Poly Haven PBR scans with identical anisotropy, `1024×512` startup sky bake (`skyBakeCount: 1`), `640×360` on-demand planar reflection RT (`reflectionRenderCount: 1`), `512×288` refraction RT + depth buffer, `256` GPGPU water + `512` caustics, `MeshStandardMaterial` terrain (`84×84`), bark, canopy (`1024×1024`), granite boulders (`320` tris), and curvy 4-seg foreground grass (`PATCH_SIZE_A = 11.8`, `TARGET_RING_A = 2280`) + `20m × 20m` frustum-culled `grassInstB` chunks (`TARGET_WALL_B = 8850`).
+
+---
+
+## 10. Pass 9 Lock — Exact `forest-river-threejs` Water & Shore Foam Lips (LOCKED)
+
+- **Exact `forest-river-threejs` Water Shader Port (`src/world.js`, `createMeadowPond`):**
+  - **Zero Fake Static Caustics:** Removed all procedural/static shore caustic webs (`cWarp`, `filA`, `filB`, `filBroad`, `sharpCaus`) and procedural bed overrides (`evalPhysicalLakeBed`). Underwater light uses **exclusively** real 256×256 GPGPU 2D wave solver + 512×512 Jacobian `uCausticsMap` projected onto the true 3D screen-space refracted bed (`uRefractMap` + `uRefractDepth`).
+  - **Pure Woodland Freshwater Beer-Lambert Optics & Schlick Fresnel:** Exact `forest-river-threejs` colorless attenuation (`sigmaA = vec3(0.46, 0.36, 0.48)`), smooth current swell + GPGPU surface normals (`smoothSwell + simN * 1.85`), Schlick Fresnel (`0.06 + 0.94 * pow(1.0 - NoV, 3.6) * uReflectStrength`, `uReflectStrength = 0.92`), planar reflection (`uReflectionMap`), and white-gold sun glint (`pow(NoH, 200.0) * 0.92`).
+  - **Exact Volumetric Self-Shadowed Shore & Boulder Lip Foam:** Exact 2-tap directional sun-step volumetric foam (`fMacro`, `fMicro`, `foamSunLit`), meniscus `shoreLip` (`depth 0.02..0.22 m`), submerged boulder `rockCollar` (`validThickness 0.02..0.20 m`), and `eddyBand` lace (`foamShadowCol = vec3(0.42, 0.40, 0.33)`, `foamCrestCol = vec3(0.96, 0.92, 0.82)`).
+  - **Pond Basin Containment & Unified 1:1 Pipeline:** Preserves `vPondSd > -0.10 || depth <= 0.001` discard and `basinEdgeMask = smoothstep(-0.10, -0.26, vPondSd)` so zero water leaks behind shoreline rocks, while maintaining `0` mobile-only branches (`calls: 13`, `triangles: 240,516`, `programs: 19`, `skyBakeCount: 1`, `bakedGroundCount: 2`, `reflectionRenderCount: 1` across Desktop & Mobile).
