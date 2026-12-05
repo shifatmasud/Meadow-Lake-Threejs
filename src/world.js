@@ -546,15 +546,13 @@ export function createMeadowTerrain(sunDir) {
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-  const material = new THREE.MeshStandardMaterial({
+  const material = new THREE.MeshLambertMaterial({
     vertexColors: true,
-    roughness: 0.90,
-    metalness: 0.0,
   });
 
   const hazeCool = new THREE.Color('#b8d8f0'); // Crisp daytime cerulean aerial perspective haze
   const hazeWarm = new THREE.Color('#e2f0fa'); // Luminous sunlit horizon mist
-  material.customProgramCacheKey = () => 'meadow-terrain-pastoral-v53-p10';
+  material.customProgramCacheKey = () => 'meadow-terrain-pastoral-v54-p11';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uWaterY = { value: WATER_LEVEL };
@@ -753,14 +751,6 @@ export function createMeadowTerrain(sunDir) {
           diffuseColor.rgb = groundCol;
         }
       `)
-      .replace('#include <roughnessmap_fragment>', /* glsl */ `
-        #include <roughnessmap_fragment>
-        float wetRoughNoise = sNoise(vTerrainWorldPos.xz * 7.5);
-        float hWobR = vTerrainWorldPos.y + shoreWobbleFbm(vTerrainWorldPos.xz) * 0.22;
-        float wetEdge = 1.0 - smoothstep(uWaterY - 0.02, uWaterY + 0.36, hWobR);
-        // Natural matte-damp earth roughness (0.76-0.88): prevents grazing sky-IBL mirror glow behind shoreline rocks!
-        roughnessFactor = mix(0.92, mix(0.76, 0.88, wetRoughNoise), wetEdge * 0.72);
-      `)
       .replace('#include <normal_fragment_maps>', /* glsl */ `
         #include <normal_fragment_maps>
         {
@@ -809,9 +799,10 @@ export function createMeadowTerrain(sunDir) {
       .replace('#include <lights_fragment_end>', /* glsl */ `
         #include <lights_fragment_end>
         {
+          reflectedLight.directDiffuse *= 1.12;
+          reflectedLight.indirectDiffuse *= 1.08;
           if (uUseBakedGround > 0.5) {
             reflectedLight.directDiffuse *= mix(0.16, 1.0, bakedSunMaskT);
-            reflectedLight.directSpecular *= bakedSunMaskT;
           }
           float dirLumaT = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
           float baseLumaT = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.01);
@@ -1021,23 +1012,23 @@ export function createMeadowPond(sunDir, renderer) {
   geometry.setAttribute('aDepth', new THREE.BufferAttribute(depths, 1));
   geometry.setAttribute('aPondSd', new THREE.BufferAttribute(pondSds, 1));
 
-  const gpgpu = renderer ? new GPGPUWater(renderer, 256, WATER_W, WATER_H) : null;
-  const causticsGen = renderer ? new CausticsGenerator(new THREE.PlaneGeometry(2, 2, 64, 64), 512) : null;
+  const gpgpu = renderer ? new GPGPUWater(renderer, 128, WATER_W, WATER_H) : null;
+  const causticsGen = renderer ? new CausticsGenerator(new THREE.PlaneGeometry(2, 2, 64, 64), 256) : null;
 
-  const reflW = 640;
-  const reflH = 360;
+  const reflW = 512;
+  const reflH = 288;
 
   const reflectTarget = new THREE.WebGLRenderTarget(reflW, reflH, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     type: THREE.HalfFloatType,
   });
-  const refractTarget = new THREE.WebGLRenderTarget(512, 288, {
+  const refractTarget = new THREE.WebGLRenderTarget(384, 216, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     type: THREE.HalfFloatType,
   });
-  refractTarget.depthTexture = new THREE.DepthTexture(512, 288);
+  refractTarget.depthTexture = new THREE.DepthTexture(384, 216);
   refractTarget.depthTexture.type = THREE.UnsignedIntType;
   const reflectCam = new THREE.PerspectiveCamera();
 
