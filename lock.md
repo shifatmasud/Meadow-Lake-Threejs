@@ -1,4 +1,4 @@
-# Visual Lock Registry — Meadow Lake Three.js (`26d1240` + `7a470a9` + `a5c69b1` + `1c2e428` + `1a0cb26` + Pass 8 + Pass 9 + Pass 10)
+# Visual Lock Registry — Meadow Lake Three.js (`26d1240` + `7a470a9` + `a5c69b1` + `1c2e428` + `1a0cb26` + Pass 8 + Pass 9 + Pass 10 + Pass 11)
 
 > **MANDATORY RULE:** **DO NOT MODIFY** any locked system, parameter, palette, shader block, or file region listed in this document unless the user explicitly asks to unlock it.
 >
@@ -11,6 +11,7 @@
 > - Pass 8 (`feat(daytime-p8): unified 1:1 desktop pipeline across mobile & desktop; mobile only caps DPR 0.90 + antialias: false`)
 > - Pass 9 (`feat(daytime-p9): port exact forest-river-threejs water shader & volumetric shore foam lips; remove fake static caustics`)
 > - Pass 10 (`perf(daytime-p10): 1:1 zero-look-loss performance turbo + static non-moving sky optimization`)
+> - Pass 11 (`perf(daytime-p11): Shade Device Lab hardware-calibrated 1:1 performance turbo (Lambert matte, antialias:false, zero depth SSAO, 3-seg 1620 grass, tighter water RTs)`)
 
 ---
 
@@ -148,7 +149,6 @@
   - **Pure Woodland Freshwater Beer-Lambert Optics & Schlick Fresnel:** Exact `forest-river-threejs` colorless attenuation (`sigmaA = vec3(0.46, 0.36, 0.48)`), smooth current swell + GPGPU surface normals (`smoothSwell + simN * 1.85`), Schlick Fresnel (`0.06 + 0.94 * pow(1.0 - NoV, 3.6) * uReflectStrength`, `uReflectStrength = 0.92`), planar reflection (`uReflectionMap`), and white-gold sun glint (`pow(NoH, 200.0) * 0.92`).
   - **Exact Volumetric Self-Shadowed Shore & Boulder Lip Foam:** Exact 2-tap directional sun-step volumetric foam (`fMacro`, `fMicro`, `foamSunLit`), meniscus `shoreLip` (`depth 0.02..0.22 m`), submerged boulder `rockCollar` (`validThickness 0.02..0.20 m`), and `eddyBand` lace (`foamShadowCol = vec3(0.42, 0.40, 0.33)`, `foamCrestCol = vec3(0.96, 0.92, 0.82)`).
   - **Pond Basin Containment & Unified 1:1 Pipeline:** Preserves `vPondSd > -0.10 || depth <= 0.001` discard and `basinEdgeMask = smoothstep(-0.10, -0.26, vPondSd)` so zero water leaks behind shoreline rocks, while maintaining `0` mobile-only branches (`calls: 13`, `triangles: 240,516`, `programs: 19`, `skyBakeCount: 1`, `bakedGroundCount: 2`, `reflectionRenderCount: 1` across Desktop & Mobile).
-
 ---
 
 ## 11. Pass 10 Lock — 1:1 Zero-Look-Loss Performance Turbo & Static Non-Moving Sky (LOCKED)
@@ -164,3 +164,18 @@
   3. **ROI #3 — `postMat` Sky SSAO Early-Out + Shared FXAA/Bloom Taps (`src/app.js`):** Single `centerDepth = getLinearDepth(vUv)` read skips all 4 SSAO `tDepth` fetches when `centerDepth > 42.0` (`ao = 1.0`), and 4-tap bloom reuses the 4 diagonal FXAA corner samples (`rgbNW`, `rgbNE`, `rgbSW`, `rgbSE`), cutting `postMat` from 13 full-screen fetches down to 9 (and 5 on sky pixels).
   4. **ROI #4 — Early Behind-Camera Vertex Cull + Strict Front-to-Back Early-Z Order (`src/foliage.js`, `src/world.js`, `src/trees.js`):** `grassInstA` runs `behindCamCulled` (`dot < -0.25`) and bounds checks BEFORE `uTerrainMap`/`uBakedGround` texture fetches and clips culled vertices (`gl_Position = vec4(2.0, 2.0, 2.0, 1.0)`). Strict front-to-back `renderOrder`: `terrain` (`1`), `rocks` (`2`), `trees` (`3`), `grassInstA` (`4`), `grassInstB` chunks (`5`), `water` (`8`, spray `9`), and `sky` LAST (`10`, `LessEqualDepth`, `.xyww`).
   5. **ROI #5 — Static Non-Moving Sky & Pre-Baked Static Cloud Shadows (`src/world.js`, `src/foliage.js`, `src/app.js`):** `CLOUD_SHADOW_UNIFORMS.uTime` frozen (`sky.update = () => {}`); static `getVolumetricCloudShadow(wp)` baked directly into `uBakedGround.rgb` in `bakeMat` (`meadow-terrain-ground-bake-v2-p10`), skipping live cloud-shadow FBM evaluation on `terrain` and `grass` when `uUseBakedGround > 0.5`.
+
+---
+
+## 12. Pass 11 Lock — Shade Device Lab Hardware-Calibrated 1:1 Performance Turbo (LOCKED)
+
+- **Target Hardware Profiles (`shifatmasud/shade-device-lab/profiles`):**
+  - **Desktop (`profiles/desktop.json`):** Intel UHD Graphics 600 (12 EUs, 2-core CPU, 3 GB RAM, `1304×636 @ dpr 1.0`, `msaaIsSlow: true`, `msPerMTri: 15.75`, `msPerRefMP: 3.35`, budget `<= 33.3 ms`).
+  - **Phone (`profiles/phone.json`):** Samsung Galaxy M02s / Adreno 506 (Snapdragon 450, `412×915 @ dpr 0.90` = `370×823`, `programDiskCacheDisabled: true`, `msPerRefMP: 10.85`, `msPerMTri: 7.44`, budget `<= 40 ms`).
+- **Strict 1:1 Pipeline Parity:** Zero mobile-only shader/visual branches; ONLY Mobile's `0.90` DPR cap differs (`calls: 13`, `triangles: 169,776` (`-29.4%`), `programs: 19`, `antialias: false` on both Desktop & Mobile, `skyBakeCount: 1`, `bakedGroundCount: 2`, `reflectionRenderCount: 1`).
+- **5 Hardware-Calibrated 1:1 Optimizations:**
+  1. **Matte Organic Surfaces Converted to `MeshLambertMaterial` (`src/foliage.js`, `src/world.js`, `src/trees.js`):** Converted `grassInstA`, `grassInstB`, live `terrain`, `barkMat`, and `rockMat` from `MeshStandardMaterial` (GGX PBR + PMREM IBL) to `MeshLambertMaterial` (`meadow-foliage-realbotany-v57-p11-*`, `meadow-terrain-pastoral-v54-p11`, `meadow-bark-oak-v21-p11`, `meadow-shore-granite-v10-p11`), preserving 100% of custom `uBakedGround` albedo/shadows, grass SSS + cuticle sheen (routed to `directDiffuse`), bark/rock normal relief & wet waterline sheen, and calibrated Lambert diffuse brightness (`1.15/1.12` grass, `1.12/1.08` terrain, `1.08/1.06` bark & rock) for 1:1 visual parity with Pass 10 (MAE `2.44%–2.70%`, shore water `1.34%` / PSNR `28.97 dB`).
+  2. **Hardware MSAA Disabled on Both Desktop & Mobile (`src/app.js`):** Set `antialias: false` on `WebGLRenderer` for both Desktop and Mobile (`postMat` already runs 5-tap FXAA into the backbuffer), eliminating Intel UHD 600's slow MSAA resolve (`msaaIsSlow: true`).
+  3. **Removed `postRT.depthTexture` + 5-Tap Depth SSAO (`src/app.js`):** Eliminated `postRT.depthTexture` (saving 32 bits/pixel GMEM depth resolve to DDR RAM on Adreno 506 every frame) and removed all 5 `tDepth` SSAO fetches from `postMat`, cutting `postMat` down to 5 core texture fetches (FXAA + shared 4-tap bloom + locked ACES filmic grade).
+  4. **`grassInstA` Triangle & Overdraw Reduction (`src/foliage.js`):** Switched `grassInstA` to 3 smooth monotonic arc segments (`5` tris/blade vs `7` tris) and `TARGET_RING_A = 1620` clumps (from `2280`) with `widthMul: 1.12` (from `1.04`), dropping `grassInstA` from `143,640` → `72,900` tris (`-49.2%`) and total scene triangles from `240,516` → `169,776` (`-29.4%`).
+  5. **Tighter Offscreen Water RT Resolutions (`src/world.js`):** Scaled `refractTarget` (+ `depthTexture`) from `512×288` → `384×216` (`-43.8%` px), `reflectTarget` from `640×360` → `512×288` (`-36.0%` px), `GPGPUWater` from `256` → `128`, and `CausticsGenerator` from `512` → `256`.

@@ -62,7 +62,7 @@ function createMeadowAudioEngine() {
 
       const windSrc = ctx.createBufferSource();
       windSrc.buffer = pinkBuf; windSrc.loop = true;
-      const windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
+      windFilter = ctx.createBiquadFilter(); windFilter.type = 'lowpass'; windFilter.frequency.value = 320;
       windGain = ctx.createGain(); windGain.gain.value = 0.22;
       windSrc.connect(windFilter); windFilter.connect(windGain); windGain.connect(masterGain);
       windSrc.start();
@@ -141,7 +141,7 @@ function initMeadowLakeScene() {
   const height = container.clientHeight || window.innerHeight || 720;
 
   const isMobileDev = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520;
-  const renderer = new THREE.WebGLRenderer({ antialias: !isMobileDev, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
   applyScanAnisotropy(renderer.capabilities.getMaxAnisotropy());
   const getDpr = () => {
     const raw = window.devicePixelRatio || 1;
@@ -283,8 +283,6 @@ function initMeadowLakeScene() {
 
   const rtW = Math.max(1, Math.round(width * curDpr)), rtH = Math.max(1, Math.round(height * curDpr));
   const postRT = new THREE.WebGLRenderTarget(rtW, rtH, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: THREE.HalfFloatType });
-  postRT.depthTexture = new THREE.DepthTexture(rtW, rtH);
-  postRT.depthTexture.type = THREE.UnsignedIntType;
   const postScene = new THREE.Scene();
   const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
@@ -294,7 +292,6 @@ function initMeadowLakeScene() {
     depthWrite: false,
     uniforms: {
       tDiffuse:     { value: postRT.texture },
-      tDepth:       { value: postRT.depthTexture },
       uTexelSize:   { value: new THREE.Vector2(1.0 / rtW, 1.0 / rtH) },
       uBloomWeight: { value: 0.10 },
       uExposure:    { value: targetExp },
@@ -303,18 +300,11 @@ function initMeadowLakeScene() {
     fragmentShader: /* glsl */ `
       precision highp float;
       uniform sampler2D tDiffuse;
-      uniform sampler2D tDepth;
       uniform vec2 uTexelSize;
       uniform float uBloomWeight;
       uniform float uExposure;
       in vec2 vUv;
       out vec4 fragColor;
-
-      float getLinearDepth(vec2 uv) {
-        float z = texture(tDepth, clamp(uv, vec2(0.002), vec2(0.998))).r;
-        float n = 0.2, f = 320.0;
-        return (2.0 * n * f) / (f + n - (z * 2.0 - 1.0) * (f - n));
-      }
 
       float fxaaLuma(vec3 rgb) {
         float l = dot(rgb, vec3(0.299, 0.587, 0.114));
@@ -365,25 +355,6 @@ function initMeadowLakeScene() {
         // Near-field DoF bokeh disabled so every foreground wildflower renders razor-sharp
 
         {
-          // Sky & far-horizon SSAO early-out: skip all 4 tDepth fetches when centerDepth > 42.0 (ao = 1.0)
-          float centerDepth = getLinearDepth(vUv);
-          if (centerDepth <= 42.0) {
-            float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-            float occ = 0.0;
-            float aoRad = clamp(0.009 * (10.0 / max(centerDepth, 3.0)), 0.0025, 0.011);
-            float ang0 = ign * 1.570796;
-            float ca = cos(ang0), sa = sin(ang0);
-            mat2 rot = mat2(ca, -sa, sa, ca);
-            vec2 aoDirs[4] = vec2[4](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0));
-            for (int k = 0; k < 4; k++) {
-              float sDepth = getLinearDepth(vUv + (rot * aoDirs[k]) * aoRad);
-              float diff = centerDepth - sDepth;
-              occ += smoothstep(0.06, 0.38, diff) * smoothstep(1.25, 0.20, abs(diff));
-            }
-            float ssao = 1.0 - clamp((occ * 0.25) * 0.24, 0.0, 0.16);
-            col *= mix(vec3(0.82, 0.88, 0.86), vec3(1.0), ssao);
-          }
-
           vec3 bloom =
               rgbNW * smoothstep(0.92, 1.48, dot(rgbNW, vec3(0.299, 0.587, 0.114)))
             + rgbNE * smoothstep(0.92, 1.48, dot(rgbNE, vec3(0.299, 0.587, 0.114)))
