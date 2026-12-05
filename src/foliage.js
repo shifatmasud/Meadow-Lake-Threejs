@@ -107,7 +107,7 @@ function attachMeadowFoliageShader(mat, sunDirVec, sssHex, sssStrength, windUnif
   } = opts;
 
   const useBakedShadow = cameraSmartLod3D || wallToWall3D;
-  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v56-p10-${cacheTag}`;
+  mat.customProgramCacheKey = () => `meadow-foliage-realbotany-v57-p11-${cacheTag}`;
   const hazeColor = new THREE.Color('#b8d8f0');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -569,7 +569,9 @@ ${fragNormalOverride}`)
       .replace('#include <lights_fragment_end>', /* glsl */ `
         #include <lights_fragment_end>
         {
-          ${useBakedShadow ? 'reflectedLight.directDiffuse *= mix(0.16, 1.0, vOakCanopySun); reflectedLight.directSpecular *= vOakCanopySun;' : ''}
+          reflectedLight.directDiffuse *= 1.15;
+          reflectedLight.indirectDiffuse *= 1.12;
+          ${useBakedShadow ? 'reflectedLight.directDiffuse *= mix(0.16, 1.0, vOakCanopySun);' : ''}
           float dirLumaF = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
           float baseLumaF = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.01);
           float sunLitMask = smoothstep(baseLumaF * 0.12, baseLumaF * 0.46, dirLumaF)${useBakedShadow ? ' * vOakCanopySun' : ''};
@@ -597,7 +599,7 @@ ${fragNormalOverride}`)
           reflectedLight.directDiffuse += uSssCol * diffuseColor.rgb * (min(backL2 * ${petalShading ? '0.72, 0.52' : '0.36, 0.24'}) * tipTrans2 * farSssKeep + tipSheen2 * 0.85 * farSssKeep + ${petalShading ? '0.06' : '0.07 * smoothstep(0.0, 0.32, vFolH)'}) * uSssAmt * cSh2 * sunLitMask;
           ${petalShading ? '' : `float coolBackSss = pow(clamp(dot(-fV2, uSunDir), 0.0, 1.0), 2.3) * ${normalMode === 'vfold3d' ? '(0.26 + 0.38 * smoothstep(0.66, 0.98, vFolH))' : '0.26'} * vFolH * farSssKeep; reflectedLight.directDiffuse += vec3(0.76, 0.80, 0.36) * diffuseColor.rgb * coolBackSss * cSh2 * sunLitMask;`}
           ${petalShading ? 'reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.95, 0.95, 0.90) * (0.05 + 0.08 * wrapL2) * cSh2 * sunLitMask;' : (normalMode === 'vfold3d' ? 'float rootLightB = smoothstep(0.14, 0.42, vFolH); float upperArc = smoothstep(0.36, 0.92, vFolH); float upperTip70 = smoothstep(0.70, 0.99, vFolH); float midribSheen = 0.78 + 0.22 * (1.0 - abs(vFolU - 0.50) * 2.0); vec3 rootSunLift = vec3(0.95, 1.00, 0.86) * 0.14; vec3 bladeSunLift = vec3(0.95, 0.96, 0.90) * (0.12 + (upperArc * 0.20 + upperTip70 * 0.24 * midribSheen) * farSpecKeep); reflectedLight.directDiffuse += diffuseColor.rgb * mix(rootSunLift, bladeSunLift, rootLightB) * cSh2 * sunLitMask;' : 'float farTuftZ = smoothstep(50.0, 68.0, -vFolWorldPos.z); float mgSunLift = smoothstep(4.0, 22.0, -vFolWorldPos.z) * 0.08; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.94, 0.95, 0.90) * (0.10 + mgSunLift + farTuftZ * 0.06 + tipTrans2 * mix(0.14, 0.06, farTuftZ)) * cSh2 * sunLitMask;')}
-          reflectedLight.directSpecular += vec3(0.84, 0.90, 0.84) * specSheen2 * farSpecKeep * ${normalMode === 'vfold3d' ? '(0.95 + 0.40 * smoothstep(0.68, 0.98, vFolH))' : 'uSssAmt'} * cSh2 * sunLitMask;
+          reflectedLight.directDiffuse += vec3(0.84, 0.90, 0.84) * specSheen2 * farSpecKeep * ${normalMode === 'vfold3d' ? '(0.95 + 0.40 * smoothstep(0.68, 0.98, vFolH))' : 'uSssAmt'} * cSh2 * sunLitMask;
           ${petalShading ? '' : `reflectedLight.directDiffuse += vec3(0.72, 0.84, 0.74) * grazing2 * tipTrans2 * farSpecKeep * ${normalMode === 'vfold3d' ? '0.14' : '0.10'} * uSssAmt * cSh2 * sunLitMask;`}
 
           // Lifted cool-pine-sky cast tree shadow floor matched 1:1 with terrain shadow floor (zero black crush)
@@ -891,7 +893,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   // --- A. 2-RING WORLD-LOCKED ULTRA-DENSE 3D GRASS CLIPMAP (3-SEG BEZIER = 5 TRIS/BLADE) ---
   const terrainDataTex = getTerrainDataTexture();
   const PATCH_SIZE_A = 11.8;
-  const TARGET_RING_A = 2280;
+  const TARGET_RING_A = 1620;
 
   const bladeTex = createBotanicalBladeTexture();
   // Per-clump fbm2D fescue/clover/hollow variation tints calibrated to natural olive-meadow daylight
@@ -900,11 +902,9 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   const colGoldenFescue = new THREE.Color('#c8ca6c');
 
   function make3DGrassMaterial(shaderOpts) {
-    const mat = new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshLambertMaterial({
       vertexColors: true,
       map: bladeTex,
-      roughness: 0.68,
-      metalness: 0.0,
       side: THREE.DoubleSide,
     });
     const tag = shaderOpts.wallToWall3D ? 'grass-wall-to-wall-3d' : 'grass-hero-3seg-clipmap';
@@ -980,11 +980,11 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     return inst;
   }
 
-  // Ring A — Ultra-Dense Near 3D Carpet (4-seg, 9 blades)
+  // Ring A — Ultra-Dense Near 3D Carpet (3-seg smooth monotonic arc = 5 tris/blade, 9 blades, fuller widthMul)
   const grassGeoA = buildLongCurvy3DGrassGeo({
-    segs: 4,
+    segs: 3,
     totalBlades: 9,
-    widthMul: 1.04,
+    widthMul: 1.12,
     spreadMin: 0.14,
     spreadMax: 0.22,
     seed: 19307,
@@ -1261,14 +1261,12 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
   // --- C. WEATHERED LAKE DISTRICT MOSSY GRANITE & SLATE BOULDERS (REAL PBR + 4 ASYMMETRIC CLUSTERS) ---
   const rockGeo = buildShoreCobbleGeo();
-  const rockMat = new THREE.MeshStandardMaterial({
+  const rockMat = new THREE.MeshLambertMaterial({
     map: REAL_SCANS.pondBedDiff,
     normalMap: REAL_SCANS.pondBedNor,
     normalScale: new THREE.Vector2(1.45, 1.45),
-    roughness: 0.86,
-    metalness: 0.0,
   });
-  rockMat.customProgramCacheKey = () => 'meadow-shore-granite-v9-p7';
+  rockMat.customProgramCacheKey = () => 'meadow-shore-granite-v10-p11';
   rockMat.onBeforeCompile = (shader) => {
     shader.uniforms.uCloudTime = CLOUD_SHADOW_UNIFORMS.uTime;
     shader.uniforms.uCloudSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -1372,17 +1370,21 @@ export function createMeadowFoliage(sunDir, windUniforms) {
           }
         }
       `)
-      .replace('#include <roughnessmap_fragment>', /* glsl */ `
-        #include <roughnessmap_fragment>
-        float wetBandR = 1.0 - smoothstep(uWaterY - 0.04, uWaterY + 0.16, vRockWorldPos.y);
-        float mossCapR = smoothstep(0.55, 0.80, normalize(vRockWorldNorm).y) * smoothstep(uWaterY + 0.03, uWaterY + 0.16, vRockWorldPos.y);
-        roughnessFactor = mix(mix(0.86, 0.34, wetBandR), 0.94, mossCapR * 0.78);
-      `)
       .replace('#include <lights_fragment_end>', /* glsl */ `
         #include <lights_fragment_end>
+        reflectedLight.directDiffuse *= 1.08;
+        reflectedLight.indirectDiffuse *= 1.06;
         vec3 rockNEnd = normalize(vRockWorldNorm);
         float coolUnder = smoothstep(0.25, -0.55, rockNEnd.y);
         reflectedLight.indirectDiffuse *= mix(vec3(0.96, 0.96, 0.94), vec3(0.84, 0.94, 1.08), coolUnder);
+        // Subtle wet capillary waterline sheen (preserves damp shore rock specular on Lambert)
+        float wetBandR = 1.0 - smoothstep(uWaterY - 0.04, uWaterY + 0.16, vRockWorldPos.y);
+        if (wetBandR > 0.01) {
+          vec3 rV = normalize(cameraPosition - vRockWorldPos);
+          vec3 rH = normalize(normalize(uCloudSunDir) + rV);
+          float wetSpec = pow(max(dot(rockNEnd, rH), 0.0), 28.0) * wetBandR * 0.22;
+          reflectedLight.directDiffuse += vec3(0.95, 0.96, 0.94) * wetSpec;
+        }
       `)
 ;
   };
