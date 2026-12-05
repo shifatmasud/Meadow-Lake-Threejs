@@ -575,17 +575,14 @@ export function createMeadowTrees(sunDir) {
   trunkGeo.computeVertexNormals();
 
   // Real-data weathered warm grey-brown English oak bark with crisp 3D cylindrical curvature & furrowed relief
-  const barkMat = new THREE.MeshStandardMaterial({
+  const barkMat = new THREE.MeshLambertMaterial({
     map: REAL_SCANS.barkDiff,
     normalMap: REAL_SCANS.barkNor,
-    roughnessMap: REAL_SCANS.barkRough,
     normalScale: new THREE.Vector2(2.25, 2.25),
     color: new THREE.Color('#dfd4c6'),
-    roughness: 1.0,
-    metalness: 0.0,
   });
   const hazeColor = new THREE.Color('#b8d8f0');
-  barkMat.customProgramCacheKey = () => 'meadow-bark-oak-v20-daytime';
+  barkMat.customProgramCacheKey = () => 'meadow-bark-oak-v21-p11';
   barkMat.onBeforeCompile = (shader) => {
     shader.uniforms.uHazeColor = { value: hazeColor };
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
@@ -597,11 +594,6 @@ export function createMeadowTrees(sunDir) {
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvBarkWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvBarkWorldNorm = normalize(mat3(modelMatrix) * objectNormal);\nvBarkLocalY = aLocalY;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nuniform vec3 uHazeColor;\nuniform vec3 uSunDir;\nvarying vec3 vBarkWorldPos;\nvarying vec3 vBarkWorldNorm;\nvarying float vBarkLocalY;\n${CLOUD_SHADOW_GLSL}`)
-      .replace('#include <roughnessmap_fragment>', /* glsl */ `
-        #include <roughnessmap_fragment>
-        float sunFaceBarkR = clamp(dot(normalize(vBarkWorldNorm), normalize(uSunDir)), 0.0, 1.0);
-        roughnessFactor = clamp(mix(0.96, 0.80, sunFaceBarkR) * mix(0.90, 1.05, roughnessFactor), 0.80, 0.96);
-      `)
       .replace('#include <emissivemap_fragment>', /* glsl */ `
         #include <emissivemap_fragment>
         float cSh = getVolumetricCloudShadow(vBarkWorldPos);
@@ -635,6 +627,11 @@ export function createMeadowTrees(sunDir) {
         vec3 skyFill = mix(vec3(0.28, 0.28, 0.28), vec3(0.38, 0.39, 0.40), skyBounce);
         vec3 sunLift = vec3(0.56, 0.48, 0.38) * (barkWrap * barkWrap) * mix(0.82, 1.32, fissureContrast) * cSh * mix(0.75, 1.0, rootCollar);
         totalEmissiveRadiance += diffuseColor.rgb * (skyFill + meadowBounce + sunLift + skyRim);
+      `)
+      .replace('#include <lights_fragment_end>', /* glsl */ `
+        #include <lights_fragment_end>
+        reflectedLight.directDiffuse *= 1.08;
+        reflectedLight.indirectDiffuse *= 1.06;
       `)
       .replace('#include <fog_fragment>', /* glsl */ `
         #include <fog_fragment>
