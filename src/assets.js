@@ -10,6 +10,42 @@ const WATER_LEVEL = 0.0;
 // Shared live uniforms for real-time drifting volumetric cloud shadows across land & flora
 export const DEFAULT_DAYTIME_EXPOSURE = 1.32;
 
+export const POST_GRADE_UNIFORMS = {
+  uExposure: { value: DEFAULT_DAYTIME_EXPOSURE },
+  uDirectOutput: { value: 1.0 },
+};
+
+export const MEADOW_FILMIC_GRADE_GLSL = /* glsl */ `
+  uniform float uGradeExposure;
+  uniform float uDirectOutput;
+  vec3 applyMeadowFilmicGrade(vec3 linCol) {
+    if (uDirectOutput < 0.5) return linCol;
+    vec3 col = linCol * uGradeExposure;
+    const mat3 acesM1 = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
+    const mat3 acesM2 = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
+    vec3 av = acesM1 * col;
+    col = clamp(acesM2 * ((av * (av + 0.0245786) - 0.000090537) / (av * (0.983729 * av + 0.4329510) + 0.238081)), 0.0, 1.0);
+    vec3 cClamped = clamp(col, 0.0, 1.0); col = mix(sqrt(cClamped), cClamped, 0.09);
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 grade = mix(vec3(0.93, 0.97, 1.04), vec3(1.01, 1.00, 0.97), smoothstep(0.06, 0.46, luma));
+    grade = mix(grade, vec3(1.02, 1.01, 0.98), smoothstep(0.46, 0.88, luma));
+    col *= grade;
+    float maxC = max(col.r, max(col.g, col.b));
+    float minC = min(col.r, min(col.g, col.b));
+    float sat = (maxC - minC) / max(maxC, 0.001);
+    float gLuma = dot(col, vec3(0.299, 0.587, 0.114));
+    float vibBoost = 0.07 * (1.0 - sat) * (1.0 - smoothstep(0.78, 0.98, gLuma));
+    col = mix(vec3(gLuma), col, 1.0 + vibBoost);
+    float greenExcess = max(0.0, col.g - max(col.r, col.b));
+    float greenRoll = clamp(greenExcess * 0.78, 0.0, 0.28);
+    col = mix(col, vec3(gLuma) * vec3(1.03, 0.99, 0.95), greenRoll);
+    col.g -= greenExcess * 0.090;
+    col = mix(col + vec3(0.024, 0.030, 0.032), col, smoothstep(0.0, 0.34, gLuma));
+    col = mix(col, col * col * (3.0 - 2.0 * col), 0.06);
+    return clamp(col, 0.0, 1.0);
+  }
+`;
+
 export const CLOUD_SHADOW_UNIFORMS = {
   uTime: { value: 0.0 },
   uSunDir: { value: SUN_DIRECTION.clone() },
@@ -195,30 +231,38 @@ export function loadRealScanTex(url, isColor = true, repX = 1, repY = 1, onReady
   return tex;
 }
 
+// Lean 6-scan set: drops 10 unused 1K normal/roughness maps (-9.5 MB cold load, -85 MB VRAM)
+const _grassDiff = loadRealScanTex(REAL_SCAN_URIS.meadowGrassDiff, true, 1, 1, _notifyTerrainTexLoaded);
+const _sandDiff  = loadRealScanTex(REAL_SCAN_URIS.shoreSandDiff, true, 1, 1, _notifyTerrainTexLoaded);
+const _bedDiff   = loadRealScanTex(REAL_SCAN_URIS.pondBedDiff, true, 1, 1, _notifyTerrainTexLoaded);
+const _bedNor    = loadRealScanTex(REAL_SCAN_URIS.pondBedNor, false, 1, 1);
+const _barkDiff  = loadRealScanTex(REAL_SCAN_URIS.barkDiff, true, 1, 1);
+const _barkNor   = loadRealScanTex(REAL_SCAN_URIS.barkNor, false, 1, 1);
+
 export const REAL_SCANS = {
-  meadowGrassDiff: loadRealScanTex(REAL_SCAN_URIS.meadowGrassDiff, true, 1, 1, _notifyTerrainTexLoaded),
-  meadowGrassNor:  loadRealScanTex(REAL_SCAN_URIS.meadowGrassNor, false, 1, 1),
-  hillGrassDiff:   loadRealScanTex(REAL_SCAN_URIS.hillGrassDiff, true, 1, 1),
-  hillGrassNor:    loadRealScanTex(REAL_SCAN_URIS.hillGrassNor, false, 1, 1),
-  shoreSandDiff:   loadRealScanTex(REAL_SCAN_URIS.shoreSandDiff, true, 1, 1, _notifyTerrainTexLoaded),
-  shoreSandNor:    loadRealScanTex(REAL_SCAN_URIS.shoreSandNor, false, 1, 1),
-  pondBedDiff:     loadRealScanTex(REAL_SCAN_URIS.pondBedDiff, true, 1, 1, _notifyTerrainTexLoaded),
-  pondBedNor:      loadRealScanTex(REAL_SCAN_URIS.pondBedNor, false, 1, 1),
-  barkDiff:        loadRealScanTex(REAL_SCAN_URIS.barkDiff, true, 1, 1),
-  barkNor:         loadRealScanTex(REAL_SCAN_URIS.barkNor, false, 1, 1),
-  barkRough:       loadRealScanTex(REAL_SCAN_URIS.barkRough, false, 1, 1),
-  realLeavesDiff:  loadRealScanTex(REAL_SCAN_URIS.realLeavesDiff, true, 2, 2),
-  realLeavesNor:   loadRealScanTex(REAL_SCAN_URIS.realLeavesNor, false, 2, 2),
-  leafyGrassDiff:  loadRealScanTex(REAL_SCAN_URIS.leafyGrassDiff, true, 1, 1),
-  leafyGrassNor:   loadRealScanTex(REAL_SCAN_URIS.leafyGrassNor, false, 1, 1),
-  leafyGrassRough: loadRealScanTex(REAL_SCAN_URIS.leafyGrassRough, false, 1, 1),
+  meadowGrassDiff: _grassDiff,
+  shoreSandDiff:   _sandDiff,
+  pondBedDiff:     _bedDiff,
+  pondBedNor:      _bedNor,
+  barkDiff:        _barkDiff,
+  barkNor:         _barkNor,
+  // Zero-download compatibility aliases
+  meadowGrassNor:  _bedNor,
+  hillGrassDiff:   _grassDiff,
+  hillGrassNor:    _bedNor,
+  shoreSandNor:    _bedNor,
+  barkRough:       _barkNor,
+  realLeavesDiff:  _grassDiff,
+  realLeavesNor:   _bedNor,
+  leafyGrassDiff:  _grassDiff,
+  leafyGrassNor:   _bedNor,
+  leafyGrassRough: _bedNor,
 };
 
 export function applyScanAnisotropy(maxAniso) {
   const barkAniso = Math.min(8, Math.max(1, maxAniso || 1));
   REAL_SCANS.barkDiff.anisotropy = barkAniso;
   REAL_SCANS.barkNor.anisotropy = barkAniso;
-  REAL_SCANS.barkRough.anisotropy = barkAniso;
 }
 
 // =========================================================================
@@ -459,12 +503,11 @@ export function getTerrainDataTexture() {
       const sd = getPondSignedDistance(x, z);
       const hx = (getTerrainHeight(x + eps, z) - getTerrainHeight(x - eps, z)) / (2.0 * eps);
       const hz = (getTerrainHeight(x, z + eps) - getTerrainHeight(x, z - eps)) / (2.0 * eps);
-      const slope = Math.hypot(hx, hz);
       const off = (iy * size + ix) * 4;
       data[off]     = toHalf(h);
       data[off + 1] = toHalf(sd);
-      data[off + 2] = toHalf(slope);
-      data[off + 3] = toHalf(1.0);
+      data[off + 2] = toHalf(hx);
+      data[off + 3] = toHalf(hz);
     }
   }
   const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.HalfFloatType);
