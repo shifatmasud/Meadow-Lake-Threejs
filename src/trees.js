@@ -5,7 +5,7 @@ import {
   createRng,
   MEADOW_TREE_SPECS,
   CLOUD_SHADOW_UNIFORMS,
-  CLOUD_SHADOW_GLSL,
+  CLOUD_SHADOW_GLSL, POST_GRADE_UNIFORMS, MEADOW_FILMIC_GRADE_GLSL,
 } from './assets.js';
 
 // =========================================================================
@@ -305,10 +305,6 @@ export function createMeadowTrees(sunDir) {
     const treeHue = Math.max(0.0, Math.min(1.0, 0.5 + hueShift * 4.5 + Math.sin(seed * 3.17) * 0.18));
     const treeVal = Math.sin(seed * 5.41 + h * 1.37) * 0.12;
 
-    // 3 genuinely distinct English oak (Quercus robur) architectural archetypes:
-    // 1. 'ancient'   : Thick buttressed trunk (1.25x base radius), heavy wide-spreading lower boughs, broad multi-dome crown
-    // 2. 'tall'      : Straighter, taller clear bole (0.52-0.60 height), asymmetric crown leaning gently toward the sunlit tarn
-    // 3. 'irregular' : Continuous winding leader trunk with organic staggered branch tiers (no symmetrical V-fork!)
     const isAncient   = archetype === 'ancient';
     const isTall      = archetype === 'tall';
     const isIrregular = !isAncient && !isTall;
@@ -334,7 +330,6 @@ export function createMeadowTrees(sunDir) {
 
     const effCrownR = crownR * crownSpreadMul;
 
-    // Direction toward the sunlit tarn center (0, -3) for natural phototropic crown lean
     const toTarnLen = Math.max(1.0, Math.hypot(-x, -3.0 - z));
     const tarnDirX = -x / toTarnLen;
     const tarnDirZ = (-3.0 - z) / toTarnLen;
@@ -376,7 +371,6 @@ export function createMeadowTrees(sunDir) {
       { isTrunk: true, seed, vOffset: 0.0, groundY }
     );
 
-    // Archetype-specific primary scaffold boughs (eliminates repetitive V/Y slingshot template!)
     const boughCount = isFar ? 3 : isHero ? 5 : 4;
     const domIdx = Math.floor(rng() * boughCount);
     const yawBase = seed * 0.85 + rng() * 1.2;
@@ -384,15 +378,10 @@ export function createMeadowTrees(sunDir) {
       const heightT = b / Math.max(1, boughCount - 1);
       const isDom = (b === domIdx);
 
-      // Distinct attachment heights per archetype:
-      // - Ancient: heavy wide-spreading lower primary boughs starting low (0.42..0.95)
-      // - Tall: clear lower bole, limbs emerge high up (0.74..0.98)
-      // - Irregular: strongly staggered non-paired tiers along the continuous leader (0.34..0.94)
       let bt;
       if (isAncient) {
         bt = Math.min(0.96, 0.44 + heightT * 0.50 + (rng() - 0.5) * 0.08);
       } else if (isTall) {
-        // Staggered limb origins on tall oaks break up symmetrical V-fork silhouettes
         bt = Math.min(0.97, 0.64 + heightT * 0.32 + (rng() - 0.5) * 0.07);
       } else {
         bt = Math.min(0.95, 0.34 + heightT * 0.60 + (b % 2 === 0 ? -0.04 : 0.05));
@@ -400,19 +389,16 @@ export function createMeadowTrees(sunDir) {
 
       const pAttach = trunkCurve.getPoint(bt);
       const tAttach = trunkCurve.getTangent(bt);
-      // Golden-angle yaw stepping for irregular oaks prevents paired opposite V-forks!
       const bYaw = isIrregular
         ? (yawBase + b * 2.39996 + (rng() - 0.5) * 0.35)
         : (yawBase + (b / boughCount) * Math.PI * 2.0 + (rng() - 0.5) * 0.58);
       const dirX = Math.sin(bYaw), dirZ = Math.cos(bYaw);
 
-      // Phototropic reach: tall oaks stretch further toward the sunlit tarn
       const tarnAlign = Math.max(-0.4, dirX * tarnDirX + dirZ * tarnDirZ);
       const asymBoost = isTall ? (1.0 + tarnAlign * 0.28) : (1.0 + tarnAlign * 0.10);
 
       let bLen;
       if (isAncient) {
-        // Broad organic curving boughs tucked harmoniously inside the billowing crown (zero straight horizontal poles!)
         bLen = effCrownR * (0.80 - heightT * 0.16 + (isDom ? 0.14 : 0.0) + rng() * 0.14) * asymBoost;
       } else if (isTall) {
         bLen = effCrownR * (0.58 + heightT * 0.18 + (isDom ? 0.18 : 0.0) + rng() * 0.18) * asymBoost;
@@ -423,10 +409,6 @@ export function createMeadowTrees(sunDir) {
       const perpX = -dirZ, perpZ = dirX;
       const swaySign = (b % 2 === 0 ? 1 : -1) * (isAncient ? (0.13 + rng() * 0.06) : isTall ? (0.15 + rng() * 0.07) : (0.10 + rng() * 0.06));
 
-      // Bough vertical profile:
-      // - Ancient: natural upward organic arch/elbow & gentle serpentine twist (zero dead-straight horizontal bars!)
-      // - Tall: graceful 3D organic spline gnarl/arch curvature & natural taper (zero ruler-straight V-sticks!)
-      // - Irregular: varied organic ascending tiers
       const bThickStart = effR * (isAncient ? (0.52 - heightT * 0.10) : isTall ? (0.42 + (isDom ? 0.10 : 0.0)) : (0.36 + (1.0 - heightT) * 0.12));
       const bThickEnd = bThickStart * (isTall ? (0.21 + rng() * 0.06) : (0.28 + rng() * 0.08));
 
@@ -515,7 +497,6 @@ export function createMeadowTrees(sunDir) {
       });
     }
 
-    // Interior branch-cavity clusters
     const apex = trunkCurve.getPoint(1.0);
     const midPuffs = isHero ? 4 : 3;
     for (let m = 0; m < midPuffs; m++) {
@@ -533,7 +514,6 @@ export function createMeadowTrees(sunDir) {
       });
     }
 
-    // Rounded, billowing upper Quercus robur crown domes (+~20% upper-crown fullness, zero flat savanna tops!)
     const crownCenterY = apex.y + effCrownR * (isAncient ? 0.48 : isTall ? 0.56 : 0.50) * crownHeightMul;
     const crownPuffs = isFar ? 6 : 8;
     const crownOffX = isTall ? (tarnDirX * effCrownR * 0.26) : ((rng() - 0.5) * effCrownR * 0.22);
@@ -582,18 +562,20 @@ export function createMeadowTrees(sunDir) {
     color: new THREE.Color('#dfd4c6'),
   });
   const hazeColor = new THREE.Color('#b8d8f0');
-  barkMat.customProgramCacheKey = () => 'meadow-bark-oak-v21-p11';
+  barkMat.customProgramCacheKey = () => 'meadow-bark-oak-v22-p12';
   barkMat.onBeforeCompile = (shader) => {
     shader.uniforms.uHazeColor = { value: hazeColor };
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uCloudTime = CLOUD_SHADOW_UNIFORMS.uTime;
     shader.uniforms.uCloudSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uCloudCover = CLOUD_SHADOW_UNIFORMS.uCloudCover;
+    shader.uniforms.uGradeExposure = POST_GRADE_UNIFORMS.uExposure;
+    shader.uniforms.uDirectOutput = POST_GRADE_UNIFORMS.uDirectOutput;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aLocalY;\nvarying vec3 vBarkWorldPos;\nvarying vec3 vBarkWorldNorm;\nvarying float vBarkLocalY;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvBarkWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvBarkWorldNorm = normalize(mat3(modelMatrix) * objectNormal);\nvBarkLocalY = aLocalY;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 uHazeColor;\nuniform vec3 uSunDir;\nvarying vec3 vBarkWorldPos;\nvarying vec3 vBarkWorldNorm;\nvarying float vBarkLocalY;\n${CLOUD_SHADOW_GLSL}`)
+      .replace('#include <common>', `#include <common>\nuniform vec3 uHazeColor;\nuniform vec3 uSunDir;\nvarying vec3 vBarkWorldPos;\nvarying vec3 vBarkWorldNorm;\nvarying float vBarkLocalY;\n${CLOUD_SHADOW_GLSL}\n${MEADOW_FILMIC_GRADE_GLSL}`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `
         #include <emissivemap_fragment>
         float cSh = getVolumetricCloudShadow(vBarkWorldPos);
@@ -601,14 +583,12 @@ export function createMeadowTrees(sunDir) {
         vec3 bV = normalize(cameraPosition - vBarkWorldPos);
         vec3 sunD = normalize(uSunDir);
 
-        // Ground-anchored dark mossy/AO root collar (0.0-0.75m strong root contact AO + soft mossy base tint)
         float baseRootAO = smoothstep(0.0, 0.75, vBarkLocalY);
         float rootCollar = smoothstep(0.0, 0.95, vBarkLocalY);
         float mossNoise = csNoise(vBarkWorldPos.xz * 1.8 + vec2(0.0, vBarkLocalY * 1.6));
         float upMoss = smoothstep(0.42, 0.84, bN.y) * smoothstep(0.38, 0.78, mossNoise) * 0.26;
         float mossMask = clamp((1.0 - rootCollar) * (0.58 + 0.42 * smoothstep(0.28, 0.72, mossNoise)) + upMoss, 0.0, 1.0);
 
-        // Lifted weathered warm grey-brown oak bark (matched to water2_desktop_hero.jpg, zero black trunk silhouettes!)
         float barkLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         float fissureContrast = smoothstep(0.04, 0.44, barkLuma);
         vec3 fissureCol = vec3(0.068, 0.056, 0.046);
@@ -618,7 +598,6 @@ export function createMeadowTrees(sunDir) {
         barkBase *= mix(0.54, 1.0, baseRootAO) * mix(0.84, 1.0, rootCollar);
         diffuseColor.rgb = barkBase * mix(vec3(0.82, 0.88, 0.94), vec3(1.0), cSh);
 
-        // Sunlit furrowed ridge lift + warm-grey sky fill + subtle azure rim-light + warm olive meadow bounce
         float skyBounce = clamp(bN.y * 0.5 + 0.5, 0.0, 1.0);
         float barkWrap = max(dot(bN, sunD) * 0.65 + 0.35, 0.0);
         float rimN = 1.0 - max(dot(bN, bV), 0.0);
@@ -639,7 +618,7 @@ export function createMeadowTrees(sunDir) {
         float aerial = smoothstep(56.0, 165.0, dist) * 0.52;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, aerial);
       `)
-;
+      .replace('#include <colorspace_fragment>', 'gl_FragColor.rgb = applyMeadowFilmicGrade(gl_FragColor.rgb);');
   };
 
   const trunkMesh = new THREE.Mesh(trunkGeo, barkMat);
@@ -652,18 +631,13 @@ export function createMeadowTrees(sunDir) {
 
   const leafTex = createMeadowCanopyTexture();
   const clusterGeo = build3DLeafClusterGeo();
-  const canopyMat = new THREE.MeshStandardMaterial({
+  const canopyMat = new THREE.MeshBasicMaterial({
     map: leafTex,
-    normalMap: REAL_SCANS.realLeavesNor,
-    normalScale: new THREE.Vector2(0.62, 0.62),
     alphaTest: 0.42,
-    roughness: 0.86,
-    metalness: 0.0,
-    envMapIntensity: 0.24,
     side: THREE.DoubleSide,
   });
 
-  canopyMat.customProgramCacheKey = () => 'meadow-canopy-oak-v28-daytime-bb';
+  canopyMat.customProgramCacheKey = () => 'meadow-canopy-oak-v30-p12b-vlit';
   canopyMat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = CLOUD_SHADOW_UNIFORMS.uSunDir;
     shader.uniforms.uCloudTime = CLOUD_SHADOW_UNIFORMS.uTime;
@@ -672,20 +646,20 @@ export function createMeadowTrees(sunDir) {
     shader.uniforms.uTime = windUniforms.uTime;
     shader.uniforms.uWindAmp = windUniforms.uWindAmp;
     shader.uniforms.uHazeColor = { value: hazeColor };
-    shader.uniforms.uRealLeavesDiff = { value: REAL_SCANS.realLeavesDiff };
+    shader.uniforms.uGradeExposure = POST_GRADE_UNIFORMS.uExposure;
+    shader.uniforms.uDirectOutput = POST_GRADE_UNIFORMS.uDirectOutput;
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute float aCrownRadNorm;\nuniform float uTime;\nuniform float uWindAmp;\nuniform vec3 uSunDir;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\nvarying float vCanCloudShadow;\nvarying float vNearDissolve;\n${CLOUD_SHADOW_GLSL}`)
+      .replace('#include <common>', `#include <common>\nattribute float aCrownRadNorm;\nuniform float uTime;\nuniform float uWindAmp;\nuniform vec3 uSunDir;\nuniform vec3 uHazeColor;\nvarying vec3 vCanMul;\nvarying vec3 vCanAdd;\nvarying float vNearDissolve;\n${CLOUD_SHADOW_GLSL}`)
       .replace('#include <begin_vertex>', /* glsl */ `
         #include <begin_vertex>
-        vCanLocalPos = vec3(position.x * 1.12, position.y * 1.12, 0.36);
-        vCrownRadNorm = aCrownRadNorm;
+        vec3 canLocal = vec3(position.x * 1.12, position.y * 1.12, 0.36);
         vec3 instOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         float instScaleX = length(instanceMatrix[0].xyz);
         float instScaleY = length(instanceMatrix[1].xyz);
         vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
         vec3 camUp    = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-        vCanCloudShadow = getVolumetricCloudShadow(instOrigin);
+        float cSh = getVolumetricCloudShadow(instOrigin);
         float ph = dot(instOrigin.xz, vec2(0.35, 0.28));
         float amp = uWindAmp * 0.30;
         vec3 windOff = vec3(
@@ -700,94 +674,64 @@ export function createMeadowTrees(sunDir) {
         float camDistV = length(toCamVec);
         vNearDissolve = smoothstep(0.8, 2.4, camDistV);
         vec3 toCamN = toCamVec / max(camDistV, 0.0001);
-        vCanWorldNorm = normalize(mix(camRight * qN.x + camUp * qN.y + toCamN * qZ, vec3(0.0, 1.0, 0.0), 0.22));
+        vec3 cN = normalize(mix(camRight * qN.x + camUp * qN.y + toCamN * qZ, vec3(0.0, 1.0, 0.0), 0.22));
+
+        // Per-vertex crown-field AO + Lambert sun/hemi + backlit SSS + lifted cool-green fill + aerial haze
+        float localRad = smoothstep(0.12, 1.08, length(canLocal));
+        float crownRadiusNorm = clamp(aCrownRadNorm * 0.62 + localRad * 0.38, 0.0, 1.0);
+        float radAO = mix(0.52, 1.0, crownRadiusNorm);
+        float topAO = mix(0.80, 1.12, smoothstep(-0.68, 0.78, canLocal.y));
+        float wrapL = clamp(dot(cN, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
+        float lobeRelief = mix(0.86, 1.14, smoothstep(-0.35, 0.65, canLocal.y * 0.65 + (wrapL - 0.5) * 0.75));
+        float ao = radAO * topAO * lobeRelief;
+        vec3 baseTint = vec3(1.02, 0.98, 0.90) * ao * mix(vec3(0.82, 0.89, 0.95), vec3(1.0), cSh);
+
+        float ndlSun = max(dot(cN, uSunDir), 0.0);
+        vec3 fillDir = normalize(vec3(22.0, 20.0, -24.0));
+        float ndlFill = max(dot(cN, fillDir), 0.0);
+        vec3 directLight = (vec3(1.80, 1.63, 1.26) * ndlSun + vec3(0.045, 0.094, 0.147) * ndlFill);
+        vec3 hemiLight = mix(vec3(0.053, 0.083, 0.018), vec3(0.107, 0.258, 0.448), cN.y * 0.5 + 0.5);
+        float canShadeMask = 1.0 - smoothstep(0.14, 0.48, dot(directLight, vec3(0.299, 0.587, 0.114)));
+        hemiLight *= mix(vec3(1.00, 1.00, 0.92), vec3(0.84, 0.94, 1.04), canShadeMask);
+
+        float backDot = clamp(dot(toCamN, -uSunDir), 0.0, 1.0);
+        vec3 backlitSSS = (backDot * backDot * backDot) * vec3(0.62, 0.68, 0.28) * (0.48 + 0.52 * crownRadiusNorm);
+        float rimDot = 1.0 - abs(dot(cN, toCamN));
+        float sunCrown = smoothstep(0.26, 0.84, wrapL) * smoothstep(-0.18, 0.72, canLocal.y);
+        float rimTrans = (rimDot * rimDot) * smoothstep(0.25, 0.85, wrapL) * crownRadiusNorm;
+        float groundBounce = smoothstep(0.30, -0.75, cN.y) * 0.28;
+        vec3 interiorChlorophyll = mix(vec3(0.10, 0.16, 0.08), vec3(0.22, 0.28, 0.12), smoothstep(0.18, 0.88, crownRadiusNorm));
+        float interiorShade = 1.0 - wrapL * 0.60;
+        vec3 emissiveMul = backlitSSS * (0.60 + 0.40 * ao) * 1.40 * cSh
+                         + vec3(0.98, 0.94, 0.50) * (sunCrown * 0.28 + rimTrans * 0.16) * ao * cSh
+                         + interiorChlorophyll * (0.20 + interiorShade * 0.22 + groundBounce * 0.55)
+                         + vec3(0.085, 0.125, 0.120) * canShadeMask;
+
+        float aerial = smoothstep(56.0, 165.0, camDistV) * 0.54;
+        vec3 litMul = baseTint * (directLight + hemiLight + emissiveMul);
+        vec3 shadeAdd = vec3(0.016, 0.022, 0.014) * vec3(0.085, 0.125, 0.120) * canShadeMask;
+        vCanMul = litMul * (1.0 - aerial);
+        vCanAdd = shadeAdd * (1.0 - aerial) + uHazeColor * aerial;
       `)
       .replace('#include <project_vertex>', /* glsl */ `
         vec4 mvPosition = viewMatrix * vec4(bbWorldPos, 1.0);
         gl_Position = projectionMatrix * mvPosition;
-      `)
-      .replace('#include <worldpos_vertex>', /* glsl */ `
-        vec4 worldPosition = vec4(bbWorldPos, 1.0);
-        vCanWorldPos = bbWorldPos;
       `);
 
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 uSunDir;\nuniform vec3 uHazeColor;\nuniform sampler2D uRealLeavesDiff;\nvarying vec3 vCanWorldPos;\nvarying vec3 vCanWorldNorm;\nvarying vec3 vCanLocalPos;\nvarying float vCrownRadNorm;\nvarying float vCanCloudShadow;\nvarying float vNearDissolve;`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vCanMul;\nvarying vec3 vCanAdd;\nvarying float vNearDissolve;\n${MEADOW_FILMIC_GRADE_GLSL}`)
       .replace('#include <map_fragment>', /* glsl */ `
         #ifdef USE_MAP
           vec4 sampledDiffuseColor = texture2D( map, vMapUv );
-          vec2 mDx = dFdx( vMapUv * 1024.0 );
-          vec2 mDy = dFdy( vMapUv * 1024.0 );
-          float mipLevel = max( 0.0, 0.5 * log2( max( dot( mDx, mDx ), dot( mDy, mDy ) ) ) );
-          sampledDiffuseColor.a = clamp( sampledDiffuseColor.a * ( 1.0 + mipLevel * 0.13 ), 0.0, 1.0 );
-          // Hoisted vertex-computed near-camera dithered dissolve
+          if ( sampledDiffuseColor.a * 1.08 < 0.42 ) discard;
           if ( vNearDissolve < 0.999 ) {
             float ignLeaf = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
             if ( vNearDissolve < ignLeaf ) discard;
           }
-
-          diffuseColor *= sampledDiffuseColor;
+          diffuseColor.rgb *= sampledDiffuseColor.rgb;
         #endif
       `)
-      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>\nnormal = vec3(0.0, 0.0, 1.0);`)
-      .replace('#include <roughnessmap_fragment>', /* glsl */ `
-        #include <roughnessmap_fragment>
-        vec3 leafNR = normalize(vCanWorldNorm);
-        float sunUpLeaf = smoothstep(0.14, 0.78, dot(leafNR, normalize(uSunDir))) * smoothstep(-0.10, 0.55, leafNR.y) * smoothstep(0.38, 0.92, vCrownRadNorm);
-        roughnessFactor = mix(0.84, 0.62, sunUpLeaf);
-      `)
-      .replace('#include <emissivemap_fragment>', /* glsl */ `
-        #include <emissivemap_fragment>
-        vec3 photoMicro = texture2D(uRealLeavesDiff, vCanWorldPos.xz * 0.85 + vCanWorldPos.y * 0.45).rgb;
-        float photoLuma = dot(photoMicro, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb *= mix(0.90, 1.12, clamp(photoLuma * 1.35, 0.0, 1.0));
-
-        float cSh = vCanCloudShadow;
-        vec3 cN = normalize(vCanWorldNorm);
-        // Smooth multi-layered 3D crown-field shading unified 1:1 between desktop & mobile
-        float localRad = smoothstep(0.12, 1.08, length(vCanLocalPos));
-        float crownRadiusNorm = clamp(vCrownRadNorm * 0.62 + localRad * 0.38, 0.0, 1.0);
-        float radAO = mix(0.52, 1.0, crownRadiusNorm);
-        float topAO = mix(0.80, 1.12, smoothstep(-0.68, 0.78, vCanLocalPos.y));
-        float wrapL = clamp(dot(cN, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
-        float lobeRelief = mix(0.86, 1.14, smoothstep(-0.35, 0.65, vCanLocalPos.y * 0.65 + (wrapL - 0.5) * 0.75));
-        float ao = radAO * topAO * lobeRelief;
-        // Cohesive natural olive-green oak chlorophyll matched 1:1 with water2_desktop_hero.jpg
-        diffuseColor.rgb *= vec3(1.02, 0.98, 0.90) * ao * mix(vec3(0.82, 0.89, 0.95), vec3(1.0), cSh);
-
-        // Warm sunlit golden-olive crown highlights & lifted cool-green interior fill (zero black cavities, zero neon lime!)
-        vec3 cV = normalize(cameraPosition - vCanWorldPos);
-        float backDot = clamp(dot(cV, -uSunDir), 0.0, 1.0);
-        vec3 backlitSSS = pow(backDot, 2.6) * vec3(0.62, 0.68, 0.28) * (0.48 + 0.52 * crownRadiusNorm);
-        float rimDot = 1.0 - abs(dot(cN, cV));
-        float sunCrown = smoothstep(0.26, 0.84, wrapL) * smoothstep(-0.18, 0.72, vCanLocalPos.y);
-        float rimTrans = (rimDot * rimDot) * smoothstep(0.25, 0.85, wrapL) * crownRadiusNorm;
-        float groundBounce = smoothstep(0.30, -0.75, cN.y) * 0.28;
-        totalEmissiveRadiance += diffuseColor.rgb * backlitSSS * (0.60 + 0.40 * ao) * 1.40 * cSh;
-        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.98, 0.94, 0.50) * (sunCrown * 0.28 + rimTrans * 0.16) * ao * cSh;
-        vec3 interiorChlorophyll = mix(vec3(0.10, 0.16, 0.08), vec3(0.22, 0.28, 0.12), smoothstep(0.18, 0.88, crownRadiusNorm));
-        float interiorShade = 1.0 - wrapL * 0.60;
-        totalEmissiveRadiance += diffuseColor.rgb * interiorChlorophyll * (0.20 + interiorShade * 0.22 + groundBounce * 0.55);
-      `)
-      .replace('#include <lights_fragment_end>', /* glsl */ `
-        #include <lights_fragment_end>
-        vec3 leafNS = normalize(vCanWorldNorm);
-        float sunWaxy = smoothstep(0.14, 0.78, dot(leafNS, normalize(uSunDir))) * smoothstep(-0.08, 0.55, leafNS.y) * smoothstep(0.38, 0.92, vCrownRadNorm);
-        reflectedLight.directSpecular *= mix(0.24, 0.62, sunWaxy);
-        reflectedLight.indirectSpecular *= 0.22;
-        float canDirLuma = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
-        float canBaseLuma = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.01);
-        float canShadeMask = 1.0 - smoothstep(canBaseLuma * 0.14, canBaseLuma * 0.48, canDirLuma);
-        reflectedLight.indirectDiffuse *= mix(vec3(1.00, 1.00, 0.92), vec3(0.84, 0.94, 1.04), canShadeMask);
-        reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.016, 0.022, 0.014)) * vec3(0.085, 0.125, 0.120) * canShadeMask;
-      `)
-      .replace('#include <fog_fragment>', /* glsl */ `
-        #include <fog_fragment>
-        float dist = length(cameraPosition - vCanWorldPos);
-        float aerial = smoothstep(56.0, 165.0, dist) * 0.54;
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, aerial);
-      `)
-;
+      .replace('#include <colorspace_fragment>', 'gl_FragColor.rgb = applyMeadowFilmicGrade(diffuseColor.rgb * vCanMul + vCanAdd);');
   };
 
   const crownRadArr = new Float32Array(canopySlots.length);
@@ -845,7 +789,6 @@ export function createMeadowTrees(sunDir) {
     dummy.updateMatrix();
     canopyInst.setMatrixAt(i, dummy.matrix);
 
-    // Near-neutral per-tree/per-cluster hue & value variation (eliminates triple green/blue crush!)
     const w = slot.sunBias * (0.72 + 0.28 * rng());
     const th = (slot.treeHue !== undefined ? slot.treeHue : 0.5) - 0.5;
     const tv = (slot.treeVal !== undefined ? slot.treeVal : 0.0) * 0.72;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { WATER_LEVEL, SUN_DIRECTION, DEFAULT_DAYTIME_EXPOSURE, CLOUD_SHADOW_UNIFORMS, BAKED_GROUND_UNIFORMS, BAKED_GROUND_BOUNDS, onTerrainTexturesReady, clamp, getPondSignedDistance, getTerrainHeight, applyScanAnisotropy } from './assets.js';
+import { WATER_LEVEL, SUN_DIRECTION, DEFAULT_DAYTIME_EXPOSURE, CLOUD_SHADOW_UNIFORMS, BAKED_GROUND_UNIFORMS, BAKED_GROUND_BOUNDS, POST_GRADE_UNIFORMS, onTerrainTexturesReady, clamp, getPondSignedDistance, getTerrainHeight, applyScanAnisotropy } from './assets.js';
 import { createMeadowSkyDome, createMeadowTerrain, createMeadowPond } from './world.js';
 import { createMeadowTrees } from './trees.js';
 import { createMeadowFoliage } from './foliage.js';
@@ -140,21 +140,18 @@ function initMeadowLakeScene() {
   const width = container.clientWidth || window.innerWidth || 1280;
   const height = container.clientHeight || window.innerHeight || 720;
 
-  const isMobileDev = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520;
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
   applyScanAnisotropy(renderer.capabilities.getMaxAnisotropy());
-  const getDpr = () => {
-    const raw = window.devicePixelRatio || 1;
-    if (isMobileDev) {
-      return Math.min(raw, 0.90);
-    }
-    return Math.min(raw, 1.2);
+  const MAX_CANVAS_PIXELS = 460000;
+  const getDpr = (w, h) => {
+    const raw = Math.min(window.devicePixelRatio || 1, 1.2);
+    const area = Math.max(1, (w || 1) * (h || 1));
+    return Math.min(raw, Math.sqrt(MAX_CANVAS_PIXELS / area));
   };
-  let curDpr = getDpr();
+  let curDpr = getDpr(width, height);
   renderer.setPixelRatio(curDpr);
   renderer.setSize(width, height);
-  const targetExp = DEFAULT_DAYTIME_EXPOSURE;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.NoToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
@@ -166,7 +163,7 @@ function initMeadowLakeScene() {
   const bakedGroundRT = new THREE.WebGLRenderTarget(1024, 1024, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
-    type: THREE.HalfFloatType,
+    type: THREE.UnsignedByteType,
     depthBuffer: true,
     stencilBuffer: false,
   });
@@ -193,11 +190,13 @@ function initMeadowLakeScene() {
     water.mesh.visible = false;
     terrain.bakeMesh.visible = true;
 
+    POST_GRADE_UNIFORMS.uDirectOutput.value = 0.0;
     renderer.setRenderTarget(bakedGroundRT);
     renderer.setScissorTest(false);
     renderer.clear();
     renderer.render(scene, bakeGroundCam);
     renderer.setRenderTarget(prevTarget);
+    POST_GRADE_UNIFORMS.uDirectOutput.value = 1.0;
 
     terrain.bakeMesh.visible = false;
     sky.visible = true;
@@ -280,119 +279,6 @@ function initMeadowLakeScene() {
   scene.add(water.mesh);
 
   renderer.shadowMap.needsUpdate = true;
-
-  const rtW = Math.max(1, Math.round(width * curDpr)), rtH = Math.max(1, Math.round(height * curDpr));
-  const postRT = new THREE.WebGLRenderTarget(rtW, rtH, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: THREE.HalfFloatType });
-  const postScene = new THREE.Scene();
-  const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-
-  const postMat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    depthTest: false,
-    depthWrite: false,
-    uniforms: {
-      tDiffuse:     { value: postRT.texture },
-      uTexelSize:   { value: new THREE.Vector2(1.0 / rtW, 1.0 / rtH) },
-      uBloomWeight: { value: 0.10 },
-      uExposure:    { value: targetExp },
-    },
-    vertexShader: /* glsl */ `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      uniform sampler2D tDiffuse;
-      uniform vec2 uTexelSize;
-      uniform float uBloomWeight;
-      uniform float uExposure;
-      in vec2 vUv;
-      out vec4 fragColor;
-
-      float fxaaLuma(vec3 rgb) {
-        float l = dot(rgb, vec3(0.299, 0.587, 0.114));
-        return sqrt(l / (1.0 + l));
-      }
-
-      void main() {
-        vec3 col = texture(tDiffuse, vUv).rgb;
-
-        // Shared 4 diagonal corner samples for both 5-tap luma FXAA and 4-tap bloom (cuts 4 full-screen fetches)
-        vec2 dUv = uTexelSize * 0.75;
-        vec3 rgbNW = texture(tDiffuse, clamp(vUv + vec2(-dUv.x, -dUv.y), vec2(0.001), vec2(0.999))).rgb;
-        vec3 rgbNE = texture(tDiffuse, clamp(vUv + vec2( dUv.x, -dUv.y), vec2(0.001), vec2(0.999))).rgb;
-        vec3 rgbSW = texture(tDiffuse, clamp(vUv + vec2(-dUv.x,  dUv.y), vec2(0.001), vec2(0.999))).rgb;
-        vec3 rgbSE = texture(tDiffuse, clamp(vUv + vec2( dUv.x,  dUv.y), vec2(0.001), vec2(0.999))).rgb;
-        {
-          float lumaM  = fxaaLuma(col);
-          float lumaNW = fxaaLuma(rgbNW);
-          float lumaNE = fxaaLuma(rgbNE);
-          float lumaSW = fxaaLuma(rgbSW);
-          float lumaSE = fxaaLuma(rgbSE);
-
-          float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
-          float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
-          float lumaRange = lumaMax - lumaMin;
-
-          if (lumaRange > max(0.032, lumaMax * 0.075)) {
-            vec2 dir = vec2(
-              -((lumaNW + lumaNE) - (lumaSW + lumaSE)),
-               ((lumaNW + lumaSW) - (lumaNE + lumaSE))
-            );
-            float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 0.0078125);
-            float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-            dir = clamp(dir * rcpDirMin, vec2(-2.5), vec2(2.5)) * uTexelSize;
-
-            vec3 rgbA = 0.5 * (
-              texture(tDiffuse, clamp(vUv + dir * (1.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb +
-              texture(tDiffuse, clamp(vUv + dir * (2.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb
-            );
-            vec3 rgbB = rgbA * 0.5 + 0.25 * (
-              texture(tDiffuse, clamp(vUv + dir * -0.5, vec2(0.001), vec2(0.999))).rgb +
-              texture(tDiffuse, clamp(vUv + dir *  0.5, vec2(0.001), vec2(0.999))).rgb
-            );
-            float lumaB = fxaaLuma(rgbB);
-            col = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
-          }
-        }
-        // Near-field DoF bokeh disabled so every foreground wildflower renders razor-sharp
-
-        {
-          vec3 bloom =
-              rgbNW * smoothstep(0.92, 1.48, dot(rgbNW, vec3(0.299, 0.587, 0.114)))
-            + rgbNE * smoothstep(0.92, 1.48, dot(rgbNE, vec3(0.299, 0.587, 0.114)))
-            + rgbSW * smoothstep(0.92, 1.48, dot(rgbSW, vec3(0.299, 0.587, 0.114)))
-            + rgbSE * smoothstep(0.92, 1.48, dot(rgbSE, vec3(0.299, 0.587, 0.114)));
-          col += (bloom * 0.25) * uBloomWeight;
-        }
-
-        col *= 1.0 - dot(vUv - 0.5, vUv - 0.5) * 0.12;
-        col *= uExposure;
-        const mat3 acesM1 = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
-        const mat3 acesM2 = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
-        vec3 av = acesM1 * col;
-        col = clamp(acesM2 * ((av * (av + 0.0245786) - 0.000090537) / (av * (0.983729 * av + 0.4329510) + 0.238081)), 0.0, 1.0);
-        col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
-
-        // Natural photographic filmic daylight grade calibrated 1:1 with mobile & water2_desktop_hero.jpg
-        float luma = dot(col, vec3(0.299, 0.587, 0.114));
-        vec3 grade = mix(vec3(0.93, 0.97, 1.04), vec3(1.01, 1.00, 0.97), smoothstep(0.06, 0.46, luma));
-        grade = mix(grade, vec3(1.02, 1.01, 0.98), smoothstep(0.46, 0.88, luma));
-        col *= grade;
-        float maxC = max(col.r, max(col.g, col.b));
-        float minC = min(col.r, min(col.g, col.b));
-        float sat = (maxC - minC) / max(maxC, 0.001);
-        float gLuma = dot(col, vec3(0.299, 0.587, 0.114));
-        float vibBoost = 0.07 * (1.0 - sat) * (1.0 - smoothstep(0.78, 0.98, gLuma));
-        col = mix(vec3(gLuma), col, 1.0 + vibBoost);
-        float greenExcess = max(0.0, col.g - max(col.r, col.b));
-        float greenRoll = clamp(greenExcess * 0.78, 0.0, 0.28);
-        col = mix(col, vec3(gLuma) * vec3(1.03, 0.99, 0.95), greenRoll);
-        col.g -= greenExcess * 0.090;
-        col = mix(col + vec3(0.024, 0.030, 0.032), col, smoothstep(0.0, 0.34, gLuma));
-        col = mix(col, col * col * (3.0 - 2.0 * col), 0.06);
-        fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-      }
-    `,
-  });
-  postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
 
   const audioEngine = createMeadowAudioEngine();
 
@@ -648,18 +534,17 @@ function initMeadowLakeScene() {
   });
   document.getElementById('inp-exp').addEventListener('input', (e) => {
     const v = parseFloat(e.target.value);
-    postMat.uniforms.uExposure.value = v;
+    POST_GRADE_UNIFORMS.uExposure.value = v;
     document.getElementById('val-exp').textContent = v.toFixed(2);
   });
 
-  function renderWithPostFX() {
-    renderer.setRenderTarget(postRT);
+  function renderDirect() {
+    POST_GRADE_UNIFORMS.uDirectOutput.value = 1.0;
+    renderer.setRenderTarget(null);
     renderer.render(scene, camera);
     lastMainCalls = renderer.info.render.calls;
     lastMainTris = renderer.info.render.triangles;
     if (pendingGroundBake) bakeGround();
-    renderer.setRenderTarget(null);
-    renderer.render(postScene, postCam);
   }
 
   let rafId = 0, lastTime = performance.now(), tabHidden = false;
@@ -697,7 +582,7 @@ function initMeadowLakeScene() {
     trees.update(waterElapsed);
     if (!orbitLocked || cameraGoal) controls.update();
     water.mesh.update(renderer, scene, camera, dt, skyRefreshed);
-    renderWithPostFX();
+    renderDirect();
   };
   rafId = requestAnimationFrame(animate);
 
@@ -709,14 +594,9 @@ function initMeadowLakeScene() {
     lastResizeW = w; lastResizeH = h;
     camera.fov = (w / Math.max(1, h)) < 0.75 ? 55 : 46;
     camera.aspect = w / h; camera.updateProjectionMatrix();
-    curDpr = getDpr();
+    curDpr = getDpr(w, h);
     renderer.setPixelRatio(curDpr);
     renderer.setSize(w, h);
-    if (postRT) {
-      const nW = Math.max(1, Math.round(w * curDpr)), nH = Math.max(1, Math.round(h * curDpr));
-      postRT.setSize(nW, nH);
-      postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
-    }
     cachedRect = container.getBoundingClientRect();
   });
 }
