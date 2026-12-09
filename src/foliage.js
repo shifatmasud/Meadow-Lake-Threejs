@@ -520,7 +520,9 @@ function buildLongCurvy3DGrassGeo(opts = {}) {
       : (isDroop ? (0.14 + rng() * 0.08) : (isOuter ? (0.09 + rng() * 0.08) : (0.05 + rng() * 0.07)));
     const bendTotal = segs === 1
       ? 0.0
-      : (isDroop ? (0.58 + rng() * 0.22) : (isOuter ? (0.44 + rng() * 0.18) : (0.30 + rng() * 0.16)));
+      : (segs === 2
+        ? (isDroop ? (0.44 + rng() * 0.18) : (isOuter ? (0.32 + rng() * 0.15) : (0.22 + rng() * 0.12)))
+        : (isDroop ? (0.62 + rng() * 0.24) : (isOuter ? (0.46 + rng() * 0.19) : (0.32 + rng() * 0.16))));
 
     const isStraw = (b === 4);
     const shadeVar = 0.94 + rng() * 0.12;
@@ -711,7 +713,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
   const terrainDataTex = getTerrainDataTexture();
   const PATCH_SIZE_A = 11.8;
-  const TARGET_RING_A = 1620;
+  const TARGET_RING_A = 1380;
 
   const colEmeraldHollow = new THREE.Color('#607c4e');
   const colMidSward = new THREE.Color('#98ae64');
@@ -795,9 +797,9 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   }
 
   const grassGeoA = buildLongCurvy3DGrassGeo({
-    segs: 3,
+    segs: 5,
     totalBlades: 9,
-    widthMul: 1.12,
+    widthMul: 1.19,
     spreadMin: 0.14,
     spreadMax: 0.22,
     seed: 19307,
@@ -813,9 +815,9 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   grassInstA.castShadow = false;
 
   const grassGeoB = buildLongCurvy3DGrassGeo({
-    segs: 1,
+    segs: 2,
     totalBlades: 6,
-    widthMul: 1.40,
+    widthMul: 1.49,
     spreadMin: 0.24,
     spreadMax: 0.42,
     seed: 27409,
@@ -846,7 +848,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
     return true;
   }
 
-  const TARGET_WALL_B = 5600;
+  const TARGET_WALL_B = 4500;
   const wallGrassSpots = [];
 
   const skirtsPerTree = 9;
