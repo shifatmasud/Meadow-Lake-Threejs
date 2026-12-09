@@ -229,7 +229,7 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
           float topDownAmt = smoothstep(0.35, 0.85, abs(toCamW.y));
           float viewWiden = max(edgeOn, topDownAmt * 0.68);
           float sgn = alignC >= 0.0 ? 1.0 : -1.0;
-          float tipTaper = pow(max(0.0, 1.0 - uv.y), 0.92);
+          float tipTaper = max(0.0, 1.0 - pow(clamp(uv.y, 0.0, 1.0), 1.25));
           float distBoost = mix(1.0, ${wallToWall3D ? '1.85' : '1.45'}, smoothstep(2.5, ${wallToWall3D ? '36.0' : '11.0'}, camInstDist));
           float edgePad = 0.0092 * tipTaper * viewWiden * distBoost;
           float estGeomHW = 0.0112 * tipTaper;
@@ -278,7 +278,8 @@ float mfNoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);return m
         ${taperFarHill ? 'float instJit = (mfHash(instOrigin.xz * 0.73 + vec2(11.3, -7.1)) - 0.5) * 14.0; float contourWave = (mfNoise(instOrigin.xz * 0.045) - 0.5) * 9.0; float hillTaper = 1.0 - smoothstep(56.0, 74.0, -instOrigin.z + instJit + contourWave); vHillTaper = hillTaper; if (hillTaper < 0.025) { transformed = vec3(0.0); } else { transformed.y *= hillTaper; transformed.xz *= mix(0.15, 1.0, sqrt(hillTaper)); }' : 'vHillTaper = 1.0;'}
         if (dot(transformed, transformed) > 1e-6) {
           vCloudShadow = (uUseBakedGround > 0.5) ? 1.0 : getVolumetricCloudShadow(instOrigin);
-          float bend = vFolH * (0.4 + 0.6 * vFolH);
+          float bendT = clamp(uv.y, 0.0, 1.0);
+          float bend = bendT * (0.25 + 0.75 * bendT);
           ${cameraSmartLod3D ? `{
             float flowAngW = mfNoise(instOrigin.xz * 0.16) * 6.2831853
                            + (mfNoise(instOrigin.xz * 0.40 + vec2(4.1, -2.7)) - 0.5) * 0.85;
@@ -713,7 +714,7 @@ export function createMeadowFoliage(sunDir, windUniforms) {
 
   const terrainDataTex = getTerrainDataTexture();
   const PATCH_SIZE_A = 11.8;
-  const TARGET_RING_A = 1380;
+  const TARGET_RING_A = 1140;
 
   const colEmeraldHollow = new THREE.Color('#607c4e');
   const colMidSward = new THREE.Color('#98ae64');
@@ -797,9 +798,9 @@ export function createMeadowFoliage(sunDir, windUniforms) {
   }
 
   const grassGeoA = buildLongCurvy3DGrassGeo({
-    segs: 5,
-    totalBlades: 9,
-    widthMul: 1.19,
+    segs: 7,
+    totalBlades: 8,
+    widthMul: 1.24,
     spreadMin: 0.14,
     spreadMax: 0.22,
     seed: 19307,
